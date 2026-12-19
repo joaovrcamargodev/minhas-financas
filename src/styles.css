@@ -190,3 +190,19 @@ select { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 
 @keyframes grow { from { transform: scaleY(0); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- Importação ---------- */
+.link { color: var(--accent); font-size: 13.5px; font-weight: 550; display: inline-flex; align-items: center; gap: 6px; align-self: center; }
+.drop { border: 1.5px dashed #3a4b43; border-radius: var(--r); padding: 34px 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; cursor: pointer; color: var(--accent); transition: background .15s; }
+.drop:hover { background: var(--accent-soft); } .drop b { color: var(--text); } .drop input { display: none; }
+.actions.between { justify-content: space-between; align-items: center; margin: 0; }
+.actions.sticky { position: sticky; bottom: calc(-18px - var(--safe-b)); background: var(--surface); padding: 12px 0 calc(18px + var(--safe-b)); margin: 0 0 calc(-18px - var(--safe-b)); }
+.import-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.import-list li { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border-radius: var(--r-sm); padding: 10px 12px; transition: opacity .15s; }
+.import-list li.off { opacity: .45; }
+.import-list li > input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; margin: 0; }
+.import-list li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.import-list li > div > input { background: none; border: 0; padding: 0; font-size: 15px; font-weight: 550; border-radius: 0; text-overflow: ellipsis; }
+.import-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.import-meta select { width: auto; max-width: 150px; padding: 2px 22px 2px 8px; font-size: 12.5px; border-radius: 99px; background-color: var(--surface-3); background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%; background-size: 4px 4px; color: var(--muted); }
+.import-list li > button { font-size: 14px; flex: none; }

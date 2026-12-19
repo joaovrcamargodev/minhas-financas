@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { Trash2, Upload } from 'lucide-react'
 import { useStore } from './store'
 import { Field, MoneyInput, Seg, Sheet } from './ui'
 import { brl, FREQ_LABEL, parseMoney, plain, planSeries, todayISO, type Frequency, type Kind, type Tx } from './rules'
@@ -7,7 +7,7 @@ import { brl, FREQ_LABEL, parseMoney, plain, planSeries, todayISO, type Frequenc
 type Tipo = 'variavel' | 'recorrente' | 'parcelada'
 
 export function TxSheet({ draft }: { draft: Partial<Tx> }) {
-  const { data, write, closeTx, notify } = useStore()
+  const { data, write, closeTx, notify, setImporting } = useStore()
   const editing = Boolean(draft.id)
   const inSeries = editing && Boolean(draft.series_id)
   const today = todayISO()
@@ -77,6 +77,7 @@ export function TxSheet({ draft }: { draft: Partial<Tx> }) {
     <Sheet title={editing ? 'Editar lançamento' : 'Novo lançamento'} onClose={closeTx}>
       <Seg value={kind} onChange={(k) => { setKind(k); setCategoryId('') }} options={[['despesa', 'Despesa'], ['receita', 'Receita']]} tone={(k) => (k === 'despesa' ? 'neg' : 'pos')} />
       <MoneyInput big autoFocus={!editing} value={amount} onChange={setAmount} />
+      {!editing && !draft.debt_id && <button className="link" onClick={() => { closeTx(); setImporting(true) }}><Upload size={15} />Importar extrato, fatura ou print</button>}
 
       {!editing && (
         <Seg value={tipo} onChange={(t) => { setTipo(t); setPaid(t === 'variavel') }} options={[['variavel', 'Variável'], ['recorrente', 'Recorrente'], ['parcelada', 'Parcelada']]} />

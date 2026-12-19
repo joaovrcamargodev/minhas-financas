@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Search } from 'lucide-react'
+import { Check, Search, Upload } from 'lucide-react'
 import { useStore } from '../store'
 import { Empty, Money, MonthNav, Seg } from '../ui'
 import { brl, fromISO, monthOf, monthTotals, todayISO, type Tx } from '../rules'
@@ -7,7 +7,7 @@ import { brl, fromISO, monthOf, monthTotals, todayISO, type Tx } from '../rules'
 type Filter = 'todas' | 'receita' | 'despesa' | 'aberto'
 
 export function Transactions() {
-  const { data, write, openTx } = useStore()
+  const { data, write, openTx, setImporting } = useStore()
   const today = todayISO()
   const [month, setMonth] = useState(monthOf(today))
   const [filter, setFilter] = useState<Filter>('todas')
@@ -28,7 +28,7 @@ export function Transactions() {
 
   return (
     <div className="page">
-      <header className="page-head"><h1>Lançamentos</h1><MonthNav month={month} onChange={setMonth} /></header>
+      <header className="page-head"><h1>Lançamentos</h1><button className="btn ghost" onClick={() => setImporting(true)}><Upload size={18} />Importar</button><MonthNav month={month} onChange={setMonth} /></header>
       <div className="summary">
         <div><span className="label">Receitas</span><Money value={totals.recDone + totals.recOpen} className="pos" /></div>
         <div><span className="label">Despesas</span><Money value={totals.desDone + totals.desOpen} className="neg" /></div>

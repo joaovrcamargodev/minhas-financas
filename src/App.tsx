@@ -4,6 +4,7 @@ import { ArrowLeftRight, ChevronRight, CreditCard, Home, Landmark, LogOut, Menu,
 import { supabase } from './supabase'
 import { StoreProvider, useStore } from './store'
 import { TxSheet } from './TxSheet'
+import { ImportSheet } from './ImportSheet'
 import { Dashboard } from './pages/Dashboard'
 import { Transactions } from './pages/Transactions'
 import { Debts, Goals, Installments } from './pages/Planning'
@@ -37,7 +38,7 @@ export function App() {
 }
 
 function Shell({ email }: { email: string }) {
-  const { loading, txDraft, openTx } = useStore()
+  const { loading, txDraft, openTx, importing } = useStore()
   const [page, setPage] = useState(pageFromHash)
   useEffect(() => { const on = () => setPage(pageFromHash()); addEventListener('hashchange', on); return () => removeEventListener('hashchange', on) }, [])
   const go = (p: string) => { location.hash = `#/${p}`; scrollTo(0, 0) }
@@ -85,6 +86,7 @@ function Shell({ email }: { email: string }) {
       </nav>
 
       {txDraft && <TxSheet key={txDraft.id ?? 'new'} draft={txDraft} />}
+      {importing && <ImportSheet />}
     </div>
   )
 }

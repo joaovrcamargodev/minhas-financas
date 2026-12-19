@@ -20,6 +20,8 @@ interface Store {
   txDraft: Partial<Tx> | null
   openTx: (draft?: Partial<Tx>) => void
   closeTx: () => void
+  importing: boolean
+  setImporting: (open: boolean) => void
 }
 const Ctx = createContext<Store>(null as unknown as Store)
 export const useStore = () => useContext(Ctx)
@@ -46,6 +48,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState('')
   const [txDraft, setTxDraft] = useState<Partial<Tx> | null>(null)
+  const [importing, setImporting] = useState(false)
   const timer = useRef(0)
   const seeded = useRef(false)
 
@@ -86,7 +89,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [notify, reload])
 
   return (
-    <Ctx.Provider value={{ data, loading, write, notify, txDraft, openTx: (d = {}) => setTxDraft(d), closeTx: () => setTxDraft(null) }}>
+    <Ctx.Provider value={{ data, loading, write, notify, txDraft, openTx: (d = {}) => setTxDraft(d), closeTx: () => setTxDraft(null), importing, setImporting }}>
       {children}
       {toast && <div className="toast" role="status">{toast}</div>}
     </Ctx.Provider>
