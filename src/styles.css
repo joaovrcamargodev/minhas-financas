@@ -297,3 +297,9 @@ html { -webkit-text-size-adjust: 100%; }
 .bill-items { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 6px; margin-right: -6px;
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 @media (max-width: 860px) { .bill-items { max-height: 45dvh; } }
+.bill-row { display: flex; align-items: center; gap: 10px; }
+.bill-row .bill-head { flex: 1; min-width: 0; }
+.pay-btn { min-height: 36px; padding: 6px 14px; flex: none; }
+.bill.current { background: var(--field); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px 12px; margin: 4px 0; }
+.more-bills { align-self: flex-start; padding: 6px 0; }
+@media (max-width: 860px) { .list li .pay-btn { padding: 6px 10px; min-height: 34px; font-size: 13.5px; } }

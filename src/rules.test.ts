@@ -81,7 +81,7 @@ it('transferência muda o saldo das contas, não as receitas e despesas; pagar f
 it('em aberto: compras do cartão viram uma linha por fatura; resto de fatura não conta como despesa', () => {
   const accounts = [acc({ id: 'a' }), acc({ id: 'c', name: 'Cartão X', type: 'cartao' })]
   const txs = [tx({ id: '1', amount: 10, due_date: '2026-12-20', account_id: 'c' }), tx({ id: '2', amount: 5.5, due_date: '2026-12-20', account_id: 'c' }), tx({ id: '3', amount: 7, due_date: '2026-12-21', account_id: 'a' }), tx({ id: '4', amount: 30, due_date: '2027-01-20', account_id: 'c', carryover: true })]
-  expect(openEntries(accounts, txs).map((e) => [e.label, e.date, e.amount, e.count])).toEqual([['Fatura Cartão X', '2026-12-20', -15.5, 2], ['d', '2026-12-21', -7, 1], ['Fatura Cartão X', '2027-01-20', -30, 1]])
+  expect(openEntries(accounts, txs).map((e) => [e.label, e.date, e.amount, e.count])).toEqual([['Fatura X', '2026-12-20', -15.5, 2], ['d', '2026-12-21', -7, 1], ['Fatura X', '2027-01-20', -30, 1]])
   expect(monthTotals(txs, '2027-01').desOpen).toBe(0)
 })
 

@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RefreshCw } from 'lucide-react'
 import { useStore } from '../store'
+import { PayBill } from './Settings'
 import { BankLogo, catColor, Donut, Empty, Money, PeriodNav, Seg } from '../ui'
-import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, openEntries, project, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
+import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, openEntries, project, type Account, type OpenEntry, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
 
 type ChartRange = '6m' | '12m' | 'ano' | 'prox'
 const CHART_RANGES: [ChartRange, string][] = [['6m', '6 meses'], ['12m', '12 meses'], ['ano', 'Ano'], ['prox', 'Próximos']]
@@ -35,7 +36,13 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
   const projection = project(data.accounts, data.txs, current, 7)
   const entries = openEntries(data.accounts, data.txs)
   const overdue = entries.filter((e) => e.date < today)
-  const upcoming = entries.filter((e) => e.date >= today).slice(0, 6)
+  // Vencidas primeiro (ainda dá para pagar daqui), depois as próximas.
+  const upcoming = entries.slice(0, overdue.length + 6).slice(0, Math.max(6, overdue.length))
+  const [paying, setPaying] = useState<{ card: Account; due: string; items: Tx[] } | null>(null)
+  const payBill = (e: OpenEntry) => {
+    const card = data.accounts.find((a) => a.id === e.cardId)!
+    setPaying({ card, due: e.date, items: data.txs.filter((t) => t.account_id === card.id && t.due_date === e.date && !t.paid_date && t.kind === 'despesa') })
+  }
   const invested = data.investments.filter((i) => !i.archived).reduce((s, i) => s + investmentStats(data.entries.filter((e) => e.investment_id === i.id)).value, 0)
 
   // Gráfico: filtro próprio.
@@ -95,7 +102,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
 
         <div className="section-head"><h2>Daqui pra frente</h2></div>
 
-        <section className="card">
+        <section className="card span2">
           <h3>Próximos vencimentos</h3>
           {upcoming.length ? (
             <ul className="list compact">
@@ -107,9 +114,10 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
                     {acc ? <BankLogo bank={acc.bank} name={acc.name} size={32} /> : null}
                     <div>
                       <b>{e.label}</b>
-                      <small>{dayMonth(e.date)} · {e.tx ? (acc ? acc.name : 'sem conta definida') : `${e.count} ${e.count === 1 ? 'lançamento' : 'lançamentos'} · toque para ver e pagar`}</small>
+                      <small className={e.date < today ? 'neg' : ''}>{e.date < today ? 'Vencida ' : ''}{dayMonth(e.date)} · {e.tx ? (acc ? acc.name : 'sem conta definida') : `${e.count} ${e.count === 1 ? 'lançamento' : 'lançamentos'}`}</small>
                     </div>
                     <Money value={e.amount} signed />
+                    {e.cardId && <button className="btn primary pay-btn" onClick={(ev) => { ev.stopPropagation(); payBill(e) }}>Pagar</button>}
                   </li>
                 )
               })}
@@ -117,7 +125,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
           ) : <Empty title="Nada previsto" hint="Lance receitas e despesas futuras para ver a previsão aqui." />}
         </section>
 
-        <section className="card span2">
+        <section className="card">
           <h3>Saldo previsto</h3>
           <ul className="list compact">
             {projection.map((p) => (
@@ -152,6 +160,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
           <p className="legend"><i className="pos" />Receitas <i className="neg" />Despesas {hasFuture && <><i className="future" />Previsão</>}</p>
         </section>
       </div>
+      {paying && <PayBill {...paying} accounts={data.accounts.filter((a) => a.type !== 'cartao')} onClose={() => setPaying(null)} />}
     </div>
   )
 }

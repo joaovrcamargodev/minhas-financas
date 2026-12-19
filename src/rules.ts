@@ -196,7 +196,7 @@ export function openEntries(accounts: Account[], txs: Tx[]): OpenEntry[] {
     const card = t.kind === 'despesa' && t.account_id ? cards.get(t.account_id) : undefined
     if (!card) { out.set(t.id, { key: t.id, date: t.due_date, label: t.description, amount: t.kind === 'receita' ? t.amount : -t.amount, accountId: t.account_id, tx: t, count: 1 }); continue }
     const key = `${card.id}|${t.due_date}`
-    const e = out.get(key) ?? { key, date: t.due_date, label: `Fatura ${card.name}`, amount: 0, accountId: card.id, cardId: card.id, count: 0 }
+    const e = out.get(key) ?? { key, date: t.due_date, label: `Fatura ${card.name.replace(/^cart[aã]o\s+/i, '')}`, amount: 0, accountId: card.id, cardId: card.id, count: 0 }
     e.amount = round2(e.amount - t.amount); e.count += 1
     out.set(key, e)
   }

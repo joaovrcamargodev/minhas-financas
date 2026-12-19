@@ -19,6 +19,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
   const cards = data.accounts.filter((a) => a.type === 'cartao')
 
   const [paying, setPaying] = useState<{ card: Account; due: string; items: Tx[] } | null>(null)
+  const [showFuture, setShowFuture] = useState<string[]>([])
 
   return (
     <div className="page">
@@ -58,28 +59,35 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                   </div>
                   <small>{c.due_day ? `Vence todo dia ${c.due_day}` : 'Sem dia de vencimento'}{c.archived ? ' · arquivado' : ''}</small>
                   {!bills.length && <p className="note">Nenhuma fatura em aberto.</p>}
-                  {bills.map((due) => {
+                  {bills.map((due, i) => {
+                    // A fatura atual fica sempre visível; as futuras (parcelas já lançadas) ficam atrás de "Próximas faturas".
+                    if (i > 0 && !showFuture.includes(c.id)) return i === 1 ? (
+                      <button key="more" className="link more-bills" onClick={() => setShowFuture([...showFuture, c.id])}>
+                        Próximas faturas ({bills.length - 1}) · {brl(open.filter((t) => t.due_date !== bills[0]).reduce((s, t) => s + t.amount, 0))}
+                      </button>
+                    ) : null
                     const items = open.filter((t) => t.due_date === due)
                     const total = items.reduce((s, t) => s + t.amount, 0)
                     const key = `${c.id}|${due}`
                     return (
-                      <div key={due} className="bill">
-                        <button className="bill-head" aria-expanded={openBill === key} onClick={() => setOpenBill(openBill === key ? '' : key)}>
-                          <div><b>Fatura de {isoBR(due)}</b><small className={due < today ? 'neg' : ''}>{due < today ? 'Vencida' : due === today ? 'Vence hoje' : 'Em aberto'} · {items.length} {items.length === 1 ? 'lançamento' : 'lançamentos'}</small></div>
-                          <span className="num">{brl(total)}</span>
-                          <ChevronDown size={18} className={openBill === key ? 'flip' : ''} />
-                        </button>
+                      <div key={due} className={i === 0 ? 'bill current' : 'bill'}>
+                        <div className="bill-row">
+                          <button className="bill-head" aria-expanded={openBill === key} onClick={() => setOpenBill(openBill === key ? '' : key)}>
+                            <div><b>Fatura de {isoBR(due)}</b><small className={due < today ? 'neg' : ''}>{due < today ? 'Vencida' : due === today ? 'Vence hoje' : i === 0 ? 'Fatura atual' : 'Futura'} · {items.length} {items.length === 1 ? 'lançamento' : 'lançamentos'}</small></div>
+                            <span className="num">{brl(total)}</span>
+                            <ChevronDown size={18} className={openBill === key ? 'flip' : ''} />
+                          </button>
+                          {i === 0 && <button className="btn primary pay-btn" onClick={() => setPaying({ card: c, due, items })}>Pagar</button>}
+                        </div>
                         {openBill === key && (
-                          <>
-                            <ul className="list compact bill-items">
-                              {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{t.notes ?? ''}</small></div><span className="num">{brl(t.amount)}</span></li>)}
-                            </ul>
-                            <div className="actions"><button className="btn primary grow" onClick={() => setPaying({ card: c, due, items })}>Pagar fatura</button></div>
-                          </>
+                          <ul className="list compact bill-items">
+                            {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{t.notes ?? ''}</small></div><span className="num">{brl(t.amount)}</span></li>)}
+                          </ul>
                         )}
                       </div>
                     )
                   })}
+                  {bills.length > 1 && showFuture.includes(c.id) && <button className="link more-bills" onClick={() => setShowFuture(showFuture.filter((id) => id !== c.id))}>Ocultar próximas faturas</button>}
                   <div className="actions"><button className="btn ghost grow" onClick={() => setImporting(true)}><Upload size={16} />Importar fatura</button></div>
                 </section>
               )
@@ -93,7 +101,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
   )
 }
 
-function PayBill({ card, due, items, accounts, onClose }: { card: Account; due: string; items: Tx[]; accounts: Account[]; onClose: () => void }) {
+export function PayBill({ card, due, items, accounts, onClose }: { card: Account; due: string; items: Tx[]; accounts: Account[]; onClose: () => void }) {
   const { write, notify } = useStore()
   const today = todayISO()
   const total = Math.round(items.reduce((s, t) => s + t.amount, 0) * 100) / 100
