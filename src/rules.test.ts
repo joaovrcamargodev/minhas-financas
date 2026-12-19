@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, type Account, type InvEntry, type Tx } from './rules'
+import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
 
 const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, ...p })
-const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
+const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
 const inv = (kind: InvEntry['kind'], amount: number, entry_date: string, i = 0): InvEntry => ({ id: String(i), investment_id: 'i', kind, amount, entry_date, created_at: `2026-01-01T00:00:0${i}Z` })
 
 describe('dinheiro', () => {
@@ -87,4 +87,29 @@ describe('investimentos', () => {
 it('meta: quanto guardar por mês', () => {
   expect(goalMonthly({ id: 'g', name: 'x', target_amount: 1200, current_amount: 0, target_date: '2027-12-19' }, '2026-12-19')).toBe(100)
   expect(goalMonthly({ id: 'g', name: 'x', target_amount: 1200, current_amount: 0, target_date: null }, '2026-12-19')).toBeNull()
+})
+
+describe('período', () => {
+  const today = '2026-12-19'
+  it('atalhos', () => {
+    expect(preset('7d', today)).toEqual({ from: '2026-12-13', to: '2026-12-19' })
+    expect(preset('mes-passado', today)).toEqual({ from: '2026-11-01', to: '2026-11-30' })
+    expect(preset('3m', today)).toEqual({ from: '2026-10-01', to: '2026-12-31' })
+  })
+  it('setas andam no tamanho do período', () => {
+    expect(shiftPeriod(preset('mes', today), -1)).toEqual({ from: '2026-11-01', to: '2026-11-30' })
+    expect(shiftPeriod({ from: '2026-01-01', to: '2026-01-31' }, -1)).toEqual({ from: '2025-12-01', to: '2025-12-31' })
+    expect(shiftPeriod(preset('ano', today), 1)).toEqual({ from: '2027-01-01', to: '2027-12-31' })
+    expect(shiftPeriod(preset('3m', today), -1)).toEqual({ from: '2026-07-01', to: '2026-09-30' })
+    expect(shiftPeriod(preset('7d', today), -1)).toEqual({ from: '2026-12-06', to: '2026-12-12' })
+  })
+  it('nome do período', () => {
+    expect(periodLabel(preset('mes', today), today)).toBe('Dezembro de 2026')
+    expect(periodLabel(preset('ano', today), today)).toBe('2026')
+    expect(periodLabel(preset('hoje', today), today)).toBe('Hoje')
+    expect(periodLabel(preset('3m', today), today)).toBe('Out – Dez 2026')
+    expect(periodLabel({ from: '2026-11-01', to: '2027-01-31' }, today)).toBe('Nov 2026 – Jan 2027')
+    expect(periodLabel(preset('7d', today), today)).toBe('13 dez – 19 dez')
+    expect(periodLabel({ from: '2026-12-20', to: '2027-01-05' }, today)).toBe('20 dez 2026 – 5 jan 2027')
+  })
 })

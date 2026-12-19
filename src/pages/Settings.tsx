@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useStore } from '../store'
-import { catColor, Empty, Field, Money, MoneyInput, Seg, Sheet } from '../ui'
+import { BankLogo, BANKS, catColor, Empty, Field, Money, MoneyInput, Seg, Sheet } from '../ui'
 import { accountBalance, parseMoney, plain, type Account, type Category, type Kind } from '../rules'
 
 const TYPE_LABEL: Record<Account['type'], string> = { corrente: 'Conta corrente', poupanca: 'Poupança', carteira: 'Dinheiro', cartao: 'Cartão de crédito', outro: 'Outro' }
@@ -17,6 +17,7 @@ export function Accounts() {
       <ul className="list card">
         {data.accounts.map((a) => (
           <li key={a.id} onClick={() => setForm(a)} className={a.archived ? 'open' : ''}>
+            <BankLogo bank={a.bank} name={a.name} size={36} />
             <div><b>{a.name}</b><small>{TYPE_LABEL[a.type]}{a.type === 'cartao' ? ' · fatura em aberto' : ''}{a.archived ? ' · arquivada' : ''}</small></div>
             <Money value={accountBalance(a, data.txs)} className={accountBalance(a, data.txs) < 0 ? 'neg' : ''} />
           </li>
@@ -29,6 +30,7 @@ export function Accounts() {
 
 function AccountForm({ account, onClose, write, notify }: { account: Partial<Account>; onClose: () => void } & Pick<ReturnType<typeof useStore>, 'write' | 'notify'>) {
   const [name, setName] = useState(account.name ?? '')
+  const [bank, setBank] = useState(account.bank ?? '')
   const [type, setType] = useState<Account['type']>(account.type ?? 'corrente')
   const [initial, setInitial] = useState(account.initial_balance ? plain(account.initial_balance) : '')
   const [due, setDue] = useState(account.due_day ? String(account.due_day) : '')
@@ -36,13 +38,23 @@ function AccountForm({ account, onClose, write, notify }: { account: Partial<Acc
   async function save() {
     if (!name.trim()) return notify('Dê um nome à conta.')
     const day = Number(due)
-    const row = { name: name.trim(), type, initial_balance: type === 'cartao' ? 0 : parseMoney(initial), due_day: type === 'cartao' && day >= 1 && day <= 31 ? day : null, archived }
+    const row = { name: name.trim(), bank: bank || null, type, initial_balance: type === 'cartao' ? 0 : parseMoney(initial), due_day: type === 'cartao' && day >= 1 && day <= 31 ? day : null, archived }
     if (await write('accounts', (t) => (account.id ? t.update(row).eq('id', account.id) : t.insert(row)))) onClose()
   }
   async function remove() { if (confirm('Apagar a conta? Os lançamentos dela ficam sem conta.') && (await write('accounts', (t) => t.delete().eq('id', account.id!), ['txs']))) onClose() }
   return (
     <Sheet title={account.id ? 'Editar conta' : 'Nova conta'} onClose={onClose}>
-      <Field label="Nome"><input value={name} maxLength={80} placeholder="Ex.: Nubank" onChange={(e) => setName(e.target.value)} /></Field>
+      <div className="field"><span className="field-label">Banco</span>
+        <div className="bank-picker">
+          {[...Object.entries(BANKS), ['', { name: 'Outro' }] as const].map(([id, b]) => (
+            <button key={id} type="button" className={bank === id ? 'on' : ''} aria-pressed={bank === id}
+              onClick={() => { const prev = BANKS[bank]?.name; setBank(id); if (id && (!name.trim() || name === prev || name === `Cartão ${prev}`)) setName(type === 'cartao' ? `Cartão ${b.name}` : b.name) }}>
+              <BankLogo bank={id || null} name={b.name} size={32} />{b.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Field label="Nome"><input value={name} maxLength={80} placeholder="Ex.: Itaú, Cartão Inter" onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Tipo"><select value={type} onChange={(e) => setType(e.target.value as Account['type'])}>{Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       {type === 'cartao'
         ? <Field label="Dia de vencimento da fatura"><input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, '').slice(0, 2))} /></Field>

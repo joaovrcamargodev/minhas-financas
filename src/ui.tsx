@@ -1,6 +1,6 @@
-import { useEffect, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
-import { brl, monthLabel, shiftMonth } from './rules'
+import { useEffect, useState, type ReactNode } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { brl, monthEnd, monthOf, periodLabel, preset, PRESETS, shiftPeriod, todayISO, type Period } from './rules'
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -42,9 +42,9 @@ export function MoneyInput({ value, onChange, big, autoFocus, label = 'Valor' }:
   )
 }
 
-export function Seg<T extends string>({ value, onChange, options, tone }: { value: T; onChange: (v: T) => void; options: [T, string][]; tone?: (v: T) => string }) {
+export function Seg<T extends string>({ value, onChange, options, tone, small }: { value: T; onChange: (v: T) => void; options: [T, string][]; tone?: (v: T) => string; small?: boolean }) {
   return (
-    <div className="seg" role="tablist">
+    <div className={small ? 'seg small' : 'seg'} role="tablist">
       {options.map(([v, label]) => (
         <button key={v} type="button" role="tab" aria-selected={v === value} className={v === value ? `on ${tone?.(v) ?? ''}` : ''} onClick={() => onChange(v)}>{label}</button>
       ))}
@@ -52,13 +52,77 @@ export function Seg<T extends string>({ value, onChange, options, tone }: { valu
   )
 }
 
-export function MonthNav({ month, onChange }: { month: string; onChange: (m: string) => void }) {
+const MONTHS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
+const same = (a: Period, b: Period) => a.from === b.from && a.to === b.to
+
+/** Filtro de período: setas andam no tamanho do período; tocar no nome abre atalhos, meses e datas livres. */
+export function PeriodNav({ value, onChange }: { value: Period; onChange: (p: Period) => void }) {
+  const today = todayISO()
+  const [open, setOpen] = useState(false)
+  const [year, setYear] = useState(Number(value.from.slice(0, 4)))
+  const [from, setFrom] = useState(value.from)
+  const [to, setTo] = useState(value.to)
+  const pick = (p: Period) => { onChange(p); setOpen(false) }
+  const show = () => { setYear(Number(value.from.slice(0, 4))); setFrom(value.from); setTo(value.to); setOpen(true) }
   return (
-    <div className="month-nav">
-      <button className="icon-btn" onClick={() => onChange(shiftMonth(month, -1))} aria-label="Mês anterior"><ChevronLeft size={20} /></button>
-      <strong>{monthLabel(month)}</strong>
-      <button className="icon-btn" onClick={() => onChange(shiftMonth(month, 1))} aria-label="Próximo mês"><ChevronRight size={20} /></button>
-    </div>
+    <>
+      <div className="month-nav">
+        <button className="icon-btn" onClick={() => onChange(shiftPeriod(value, -1))} aria-label="Período anterior"><ChevronLeft size={20} /></button>
+        <button className="period-label" onClick={show} aria-haspopup="dialog"><CalendarDays size={15} />{periodLabel(value, today)}</button>
+        <button className="icon-btn" onClick={() => onChange(shiftPeriod(value, 1))} aria-label="Próximo período"><ChevronRight size={20} /></button>
+      </div>
+      {open && (
+        <Sheet title="Período" onClose={() => setOpen(false)}>
+          <div className="chip-grid">
+            {PRESETS.map(([id, label]) => { const p = preset(id, today); return <button key={id} className={same(p, value) ? 'on' : ''} aria-pressed={same(p, value)} onClick={() => pick(p)}>{label}</button> })}
+          </div>
+          <div className="period-section">
+            <div className="period-row"><span className="field-label">Meses</span>
+              <div className="year-nav">
+                <button className="icon-btn" aria-label="Ano anterior" onClick={() => setYear(year - 1)}><ChevronLeft size={18} /></button>
+                <strong>{year}</strong>
+                <button className="icon-btn" aria-label="Próximo ano" onClick={() => setYear(year + 1)}><ChevronRight size={18} /></button>
+              </div>
+            </div>
+            <div className="month-grid">
+              {MONTHS.map((m, i) => {
+                const month = `${year}-${String(i + 1).padStart(2, '0')}`
+                const p = { from: `${month}-01`, to: monthEnd(month) }
+                return <button key={m} className={`${same(p, value) ? 'on' : ''}${month === monthOf(today) ? ' now' : ''}`} aria-pressed={same(p, value)} onClick={() => pick(p)}>{m}</button>
+              })}
+            </div>
+          </div>
+          <div className="period-section">
+            <span className="field-label">Personalizado</span>
+            <div className="row">
+              <Field label="De"><input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></Field>
+              <Field label="Até"><input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></Field>
+            </div>
+            <button className="btn primary" disabled={from > to} onClick={() => pick({ from, to })}>{from > to ? 'A data inicial é depois da final' : 'Aplicar período'}</button>
+          </div>
+          <button className="btn ghost" onClick={() => pick(preset('mes', today))}>Voltar para este mês</button>
+        </Sheet>
+      )}
+    </>
+  )
+}
+
+// ---------- Bancos ----------
+export const BANKS: Record<string, { name: string; domain: string; color: string }> = {
+  itau: { name: 'Itaú', domain: 'itau.com.br', color: '#ec7000' },
+  inter: { name: 'Inter', domain: 'inter.co', color: '#ff7a00' },
+  sicoob: { name: 'Sicoob', domain: 'sicoob.com.br', color: '#003641' },
+  xp: { name: 'XP', domain: 'xpi.com.br', color: '#1a1a1a' },
+}
+/** Logo do banco (ícone do site oficial). Sem banco ou sem internet: iniciais da conta. */
+export function BankLogo({ bank, name, size = 28 }: { bank?: string | null; name: string; size?: number }) {
+  const [failed, setFailed] = useState(false)
+  const b = bank ? BANKS[bank] : undefined
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
+  return (
+    <span className="bank-logo" style={{ width: size, height: size, background: b && !failed ? '#fff' : b?.color ?? 'var(--field)', color: b ? '#fff' : 'var(--muted)', fontSize: size * 0.38 }} aria-hidden="true">
+      {b && !failed ? <img src={`https://www.google.com/s2/favicons?domain=${b.domain}&sz=64`} alt="" width={size - 6} height={size - 6} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : initials}
+    </span>
   )
 }
 

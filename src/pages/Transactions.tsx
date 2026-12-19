@@ -1,34 +1,36 @@
 import { useState } from 'react'
 import { Check, Search, Upload } from 'lucide-react'
 import { useStore } from '../store'
-import { catColor, Empty, Money, MonthNav, Seg } from '../ui'
-import { brl, fromISO, monthOf, monthTotals, todayISO, type Tx } from '../rules'
+import { catColor, Empty, Money, PeriodNav, Seg } from '../ui'
+import { brl, fromISO, monthOf, monthPeriod, rangeTotals, todayISO, type Period, type Tx } from '../rules'
 
 type Filter = 'todas' | 'receita' | 'despesa' | 'aberto'
 
 export function Transactions() {
   const { data, write, openTx, setImporting } = useStore()
   const today = todayISO()
-  const [month, setMonth] = useState(monthOf(today))
+  const [period, setPeriod] = useState<Period>(monthPeriod(monthOf(today)))
   const [filter, setFilter] = useState<Filter>('todas')
   const [query, setQuery] = useState('')
 
   const cat = (t: Tx) => data.categories.find((c) => c.id === t.category_id)
   const acc = (t: Tx) => data.accounts.find((a) => a.id === t.account_id)
   const q = query.trim().toLowerCase()
-  const overdue = month === monthOf(today) ? data.txs.filter((t) => !t.paid_date && t.due_date < `${month}-01`) : []
-  const rows = [...overdue, ...data.txs.filter((t) => monthOf(t.due_date) === month)]
+  // Atrasados de antes do período aparecem quando o período inclui hoje.
+  const overdue = period.from <= today && today <= period.to ? data.txs.filter((t) => !t.paid_date && t.due_date < period.from) : []
+  const rows = [...overdue, ...data.txs.filter((t) => t.due_date >= period.from && t.due_date <= period.to)]
     .filter((t) => filter === 'todas' || (filter === 'aberto' ? !t.paid_date : t.kind === filter))
     .filter((t) => !q || [t.description, t.source, cat(t)?.name, acc(t)?.name].some((s) => s?.toLowerCase().includes(q)))
     .sort((a, b) => b.due_date.localeCompare(a.due_date) || a.description.localeCompare(b.description))
-  const totals = monthTotals(data.txs, month)
+  const totals = rangeTotals(data.txs, period.from, period.to)
   const days = [...new Set(rows.map((t) => t.due_date))]
 
   const toggle = (t: Tx) => write('txs', (x) => x.update({ paid_date: t.paid_date ? null : t.due_date <= today ? t.due_date : today }).eq('id', t.id))
 
   return (
     <div className="page">
-      <header className="page-head"><h1>Lançamentos</h1><button className="btn ghost" onClick={() => setImporting(true)}><Upload size={18} />Importar</button><MonthNav month={month} onChange={setMonth} /></header>
+      <header className="page-head"><h1>Lançamentos</h1><button className="btn ghost" onClick={() => setImporting(true)}><Upload size={18} />Importar</button></header>
+      <div className="period-bar"><PeriodNav value={period} onChange={setPeriod} /></div>
       <div className="summary">
         <div><span className="label">Receitas</span><Money value={totals.recDone + totals.recOpen} className="pos" /></div>
         <div><span className="label">Despesas</span><Money value={totals.desDone + totals.desOpen} className="neg" /></div>

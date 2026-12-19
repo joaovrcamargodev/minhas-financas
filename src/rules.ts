@@ -1,7 +1,7 @@
 // Regras puras do app: dinheiro, datas, séries, saldos e rendimento. Sem tela e sem banco.
 
 export type Kind = 'receita' | 'despesa'
-export interface Account { id: string; name: string; type: 'corrente' | 'poupanca' | 'carteira' | 'cartao' | 'outro'; initial_balance: number; closing_day: number | null; due_day: number | null; archived: boolean }
+export interface Account { id: string; name: string; bank: string | null; type: 'corrente' | 'poupanca' | 'carteira' | 'cartao' | 'outro'; initial_balance: number; closing_day: number | null; due_day: number | null; archived: boolean }
 export interface Category { id: string; kind: Kind; name: string; color: string }
 export interface Debt { id: string; name: string; creditor: string | null; total_amount: number; start_date: string; notes: string | null }
 export interface Tx {
@@ -102,11 +102,64 @@ export function balanceNow(accounts: Account[], txs: Tx[]): number {
   return round2(initial + sum(txs.filter((t) => t.paid_date).map(signed)))
 }
 
-export interface MonthTotals { month: string; recDone: number; recOpen: number; desDone: number; desOpen: number }
-export function monthTotals(txs: Tx[], month: string): MonthTotals {
-  const m = txs.filter((t) => monthOf(t.due_date) === month)
+export interface Totals { recDone: number; recOpen: number; desDone: number; desOpen: number }
+export function rangeTotals(txs: Tx[], from: string, to: string): Totals {
+  const m = txs.filter((t) => t.due_date >= from && t.due_date <= to)
   const pick = (k: Kind, done: boolean) => sum(m.filter((t) => t.kind === k && !!t.paid_date === done).map((t) => t.amount))
-  return { month, recDone: pick('receita', true), recOpen: pick('receita', false), desDone: pick('despesa', true), desOpen: pick('despesa', false) }
+  return { recDone: pick('receita', true), recOpen: pick('receita', false), desDone: pick('despesa', true), desOpen: pick('despesa', false) }
+}
+export type MonthTotals = Totals & { month: string }
+export const monthTotals = (txs: Tx[], month: string): MonthTotals => ({ month, ...rangeTotals(txs, `${month}-01`, monthEnd(month)) })
+
+// ---------- Período (filtro do topo) ----------
+export interface Period { from: string; to: string }
+export const monthPeriod = (month: string): Period => ({ from: `${month}-01`, to: monthEnd(month) })
+const yearOf = (iso: string) => iso.slice(0, 4)
+const isMonth = (p: Period) => p.from.endsWith('-01') && p.to === monthEnd(monthOf(p.from))
+const isYear = (p: Period) => p.from.endsWith('-01-01') && p.to === `${yearOf(p.from)}-12-31`
+const days = (p: Period) => Math.round((fromISO(p.to).getTime() - fromISO(p.from).getTime()) / 86400000) + 1
+
+export type PresetId = 'hoje' | '7d' | '30d' | 'mes' | 'mes-passado' | 'mes-que-vem' | '3m' | '6m' | 'ano'
+export const PRESETS: [PresetId, string][] = [['hoje', 'Hoje'], ['7d', '7 dias'], ['30d', '30 dias'], ['mes', 'Este mês'], ['mes-passado', 'Mês passado'], ['mes-que-vem', 'Próximo mês'], ['3m', 'Últimos 3 meses'], ['6m', 'Últimos 6 meses'], ['ano', 'Este ano']]
+export function preset(id: PresetId, today: string): Period {
+  const m = monthOf(today)
+  switch (id) {
+    case 'hoje': return { from: today, to: today }
+    case '7d': return { from: addDays(today, -6), to: today }
+    case '30d': return { from: addDays(today, -29), to: today }
+    case 'mes': return monthPeriod(m)
+    case 'mes-passado': return monthPeriod(shiftMonth(m, -1))
+    case 'mes-que-vem': return monthPeriod(shiftMonth(m, 1))
+    case '3m': return { from: `${shiftMonth(m, -2)}-01`, to: monthEnd(m) }
+    case '6m': return { from: `${shiftMonth(m, -5)}-01`, to: monthEnd(m) }
+    case 'ano': return { from: `${yearOf(today)}-01-01`, to: `${yearOf(today)}-12-31` }
+  }
+}
+
+/** Setas do topo: andam no tamanho do período (mês a mês, ano a ano, ou N dias). */
+export function shiftPeriod(p: Period, dir: 1 | -1): Period {
+  if (isMonth(p)) return monthPeriod(shiftMonth(monthOf(p.from), dir))
+  if (isYear(p)) { const y = Number(yearOf(p.from)) + dir; return { from: `${y}-01-01`, to: `${y}-12-31` } }
+  // Vários meses inteiros (ex.: últimos 3 meses): anda de N em N meses.
+  if (p.from.endsWith('-01') && p.to === monthEnd(monthOf(p.to))) {
+    const n = (Number(yearOf(p.to)) - Number(yearOf(p.from))) * 12 + Number(p.to.slice(5, 7)) - Number(p.from.slice(5, 7)) + 1
+    return { from: `${shiftMonth(monthOf(p.from), dir * n)}-01`, to: monthEnd(shiftMonth(monthOf(p.to), dir * n)) }
+  }
+  const n = days(p) * dir
+  return { from: addDays(p.from, n), to: addDays(p.to, n) }
+}
+
+const shortDay = (iso: string, withYear: boolean) => fromISO(iso).toLocaleDateString('pt-BR', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' }).replace(/\./g, '').replace(' de ', ' ')
+export function periodLabel(p: Period, today: string): string {
+  if (isMonth(p)) return monthLabel(monthOf(p.from))
+  if (isYear(p)) return yearOf(p.from)
+  if (p.from.endsWith('-01') && p.to === monthEnd(monthOf(p.to))) {
+    const y = yearOf(p.from) === yearOf(p.to) ? '' : ` ${yearOf(p.from)}`
+    return `${monthLabel(monthOf(p.from), true)}${y} – ${monthLabel(monthOf(p.to), true)} ${yearOf(p.to)}`
+  }
+  if (p.from === p.to) return p.from === today ? 'Hoje' : shortDay(p.from, yearOf(p.from) !== yearOf(today))
+  const sameYear = yearOf(p.from) === yearOf(p.to)
+  return `${shortDay(p.from, !sameYear)} – ${shortDay(p.to, !sameYear || yearOf(p.to) !== yearOf(today))}`.replace(/ de /g, ' ')
 }
 
 export interface Projection { month: string; rec: number; des: number; balance: number }
