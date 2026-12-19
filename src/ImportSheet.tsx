@@ -3,14 +3,14 @@ import { FileUp } from 'lucide-react'
 import { useStore } from './store'
 import { Field, Seg, Sheet } from './ui'
 import { brl, dayMonth, isoBR, todayISO, type Account } from './rules'
-import { guessCategory, isDuplicate, parseCSV, tableToItems, textToItems, type Cell, type ImportItem } from './importer'
+import { guessCategory, isDuplicate, ofxToItems, parseCSV, pdfToItems, tableToItems, textToItems, type Cell, type ImportItem } from './importer'
 
 type Mode = 'extrato' | 'cartao'
 type Row = ImportItem & { selected: boolean; duplicate: boolean; category_id: string }
 
 /** Print de app em tema escuro: o OCR lê melhor preto no branco, então inverte quando a imagem é escura. */
-async function prepareImage(file: File): Promise<HTMLCanvasElement> {
-  const bitmap = await createImageBitmap(file)
+async function prepareImage(source: ImageBitmapSource): Promise<HTMLCanvasElement> {
+  const bitmap = await createImageBitmap(source)
   const canvas = document.createElement('canvas')
   canvas.width = bitmap.width; canvas.height = bitmap.height
   const ctx = canvas.getContext('2d')!
@@ -42,14 +42,25 @@ export function ImportSheet() {
   const [accountId, setAccountId] = useState('')
   const [billDate, setBillDate] = useState(today)
   const [busy, setBusy] = useState(false)
-  const close = () => setImporting(false)
+  const [printedTotal, setPrintedTotal] = useState<number | null>(null)
+  const [pw, setPw] = useState<{ wrong: boolean; resolve: (v: string | null) => void } | null>(null)
+  const [pwValue, setPwValue] = useState('')
+  const close = () => { pw?.resolve(null); setImporting(false) }
+  const askPassword = (wrong: boolean) => new Promise<string | null>((resolve) => { setPwValue(''); setPw({ wrong, resolve }) })
+  const answerPassword = (value: string | null) => { pw?.resolve(value); setPw(null); setPwValue('') }
+  async function ocrText(source: ImageBitmapSource) {
+    const { recognize } = await import('tesseract.js')
+    const result = await recognize(await prepareImage(source), 'por', { logger: (m: { status: string; progress: number }) => m.status === 'recognizing text' && setStatus(`Lendo o texto... ${Math.round(m.progress * 100)}%`) })
+    return result.data.text
+  }
 
   // No arquivo da fatura as compras vêm positivas; no extrato, saída vem negativa. Em fatura o sinal inverte.
   function build(src: { items: ImportItem[]; fromTable: boolean }, m: Mode) {
     setRows(src.items.map((i) => {
       const item: ImportItem = m === 'cartao' && src.fromTable ? { ...i, kind: i.kind === 'receita' ? 'despesa' : 'receita' } : i
       const duplicate = isDuplicate(item, data.txs)
-      return { ...item, duplicate, selected: !duplicate && !(m === 'cartao' && item.kind === 'receita'), category_id: guessCategory(item, data.txs) }
+      // Na fatura, só o pagamento da fatura anterior fica de fora; estorno é crédito de verdade.
+      return { ...item, duplicate, selected: !duplicate && !(m === 'cartao' && item.kind === 'receita' && /pagamento/i.test(item.description)), category_id: guessCategory(item, data.txs) }
     }))
   }
   function changeMode(m: Mode) {
@@ -64,19 +75,39 @@ export function ImportSheet() {
     if (!files?.length) return
     const items: ImportItem[] = []
     let fromTable = false
+    let forced: Mode | null = null
+    setPrintedTotal(null)
     try {
       for (const f of Array.from(files)) {
         if (f.type.startsWith('image/')) {
           setStatus('Preparando a leitura do print...')
-          const { recognize } = await import('tesseract.js')
-          const result = await recognize(await prepareImage(f), 'por', { logger: (m: { status: string; progress: number }) => m.status === 'recognizing text' && setStatus(`Lendo o print... ${Math.round(m.progress * 100)}%`) })
-          items.push(...textToItems(result.data.text, today))
+          items.push(...textToItems(await ocrText(f), today))
+        } else if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+          setStatus('Abrindo o PDF...')
+          const { readPdf, PdfCancelled } = await import('./pdf')
+          try {
+            const pages = await readPdf(f, askPassword, ocrText, setStatus)
+            const res = pdfToItems(pages, today)
+            items.push(...res.items)
+            forced = res.style === 'fatura' ? 'cartao' : 'extrato'
+            setPrintedTotal(res.printedTotal)
+          } catch (e) {
+            if (e instanceof PdfCancelled) { setStatus(''); return }
+            throw e
+          }
+        } else if (/\.ofx$/i.test(f.name)) {
+          const buffer = await f.arrayBuffer()
+          let text = new TextDecoder('utf-8').decode(buffer)
+          if (text.includes('\uFFFD')) text = new TextDecoder('windows-1252').decode(buffer)
+          const res = ofxToItems(text)
+          items.push(...res.items)
+          if (res.card) forced = 'cartao'
         } else if (/\.xlsx$/i.test(f.name)) {
           setStatus('Lendo a planilha...')
           const { readSheet } = await import('read-excel-file/universal-single-thread')
           items.push(...tableToItems((await readSheet(f)) as Cell[][], today)); fromTable = true
-        } else if (/\.(xls|pdf|ofx)$/i.test(f.name)) {
-          notify('Esse formato ainda não é aceito. Use CSV, Excel (.xlsx) ou um print.')
+        } else if (/\.xls$/i.test(f.name)) {
+          notify('Excel antigo (.xls) não é aceito. Salve como .xlsx ou CSV.')
         } else {
           const buffer = await f.arrayBuffer()
           let text = new TextDecoder('utf-8').decode(buffer)
@@ -92,7 +123,7 @@ export function ImportSheet() {
     if (!items.length) return notify('Não encontrei lançamentos nesse arquivo.')
     const src = { items, fromTable }
     // Fatura quase só tem valor positivo (compras); extrato mistura entradas e saídas.
-    const guess: Mode = fromTable && items.filter((i) => i.kind === 'receita').length >= items.length * 0.7 ? 'cartao' : 'extrato'
+    const guess: Mode = forced ?? (fromTable && items.filter((i) => i.kind === 'receita').length >= items.length * 0.7 ? 'cartao' : 'extrato')
     setRaw(src); setMode(guess)
     const account = data.accounts.find((a) => !a.archived && (guess === 'cartao') === (a.type === 'cartao'))
     setAccountId(account?.id ?? '')
@@ -116,13 +147,21 @@ export function ImportSheet() {
 
   return (
     <Sheet title="Importar" onClose={close}>
+      {pw && (
+        <form className="card inset" onSubmit={(e) => { e.preventDefault(); answerPassword(pwValue) }}>
+          <b>{pw.wrong ? 'Senha incorreta. Tente de novo.' : 'Este PDF tem senha'}</b>
+          <small>Itaú e XP costumam usar os 5 primeiros dígitos do CPF; Inter, os 6. A senha não fica salva.</small>
+          <input type="password" inputMode="numeric" autoComplete="off" autoFocus aria-label="Senha do PDF" value={pwValue} onChange={(e) => setPwValue(e.target.value)} />
+          <div className="actions"><button type="button" className="btn ghost" onClick={() => answerPassword(null)}>Cancelar</button><button className="btn primary grow" disabled={!pwValue}>Abrir PDF</button></div>
+        </form>
+      )}
       {!raw ? (
         <>
           <label className="drop">
             <FileUp size={28} />
             <b>{status || 'Escolher arquivo ou print'}</b>
-            <small>Extrato ou fatura em CSV ou Excel (.xlsx), ou print da tela do banco. Você revisa tudo antes de lançar.</small>
-            <input type="file" multiple accept=".csv,.txt,.xlsx,image/*" disabled={Boolean(status)} onChange={(e) => onFiles(e.target.files)} />
+            <small>Extrato ou fatura em PDF, OFX, CSV ou Excel (.xlsx), ou print da tela do banco. Você revisa tudo antes de lançar.</small>
+            <input type="file" multiple accept=".pdf,application/pdf,.ofx,.csv,.txt,.xlsx,image/*" disabled={Boolean(status)} onChange={(e) => onFiles(e.target.files)} />
           </label>
           <p className="note">A leitura é feita no seu aparelho. O arquivo não é enviado para lugar nenhum.</p>
         </>
@@ -136,6 +175,11 @@ export function ImportSheet() {
             {mode === 'cartao' && <Field label="Vencimento da fatura"><input type="date" value={billDate} onChange={(e) => e.target.value && setBillDate(e.target.value)} /></Field>}
           </div>
           <p className="note">{mode === 'cartao' ? 'As compras entram em aberto, na data da fatura. Quando pagar a fatura, dê baixa nelas.' : 'Entram como já pagas e recebidas, na data de cada uma.'}</p>
+          {printedTotal !== null && mode === 'cartao' && (() => {
+            const found = Math.round((rows.filter((r) => r.kind === 'despesa').reduce((s, r) => s + r.amount, 0) - rows.filter((r) => r.kind === 'receita' && !/pagamento/i.test(r.description)).reduce((s, r) => s + r.amount, 0)) * 100) / 100
+            const ok = Math.abs(found - printedTotal) < 0.05
+            return <p className={ok ? 'note' : 'note warn'}>{ok ? `Confere com o total da fatura: ${brl(printedTotal)}.` : `Total impresso na fatura: ${brl(printedTotal)}. Soma do que encontrei: ${brl(found)}. Confira se faltou ou sobrou alguma linha.`}</p>
+          })()}
           <div className="actions between">
             <small>{chosen.length} de {rows.length} selecionados</small>
             <button className="link" onClick={() => { const all = chosen.length < rows.length; setRows((rs) => rs.map((r) => ({ ...r, selected: all }))) }}>{chosen.length < rows.length ? 'Marcar todos' : 'Desmarcar todos'}</button>

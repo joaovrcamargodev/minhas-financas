@@ -279,3 +279,4 @@ button, a, label, input, select, textarea, .list li, .grid .card { touch-action:
 .check-btn:active, .tabbar button:active, .icon-btn:active { transform: scale(.92); }
 .check-btn, .tabbar button, .icon-btn { transition: transform .08s; }
 html { -webkit-text-size-adjust: 100%; }
+.note.warn { color: var(--warn); }

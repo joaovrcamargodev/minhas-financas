@@ -101,14 +101,16 @@ export function tableToItems(rows: Cell[][], today: string): ImportItem[] {
 }
 
 // ---------- Texto de print (OCR) -> itens ----------
-const MONEY_IN_TEXT = /([-+−–]\s*)?(?:R\s?\$\s*)?([-+−–]\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)/
+const MONEY_IN_TEXT = /([-+−–]\s*)?(?:R\s?\$\s*)?([-+−–]\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)(?:\s?([DC])\b)?/
 const SUMMARY = /\bsaldo\b|\btotal\b|limite|dispon[ií]vel|fatura atual|pagamento m[ií]nimo/i
 const INCOME = /recebid|dep[oó]sito|estorno|reembolso|sal[aá]rio|rendimento|cr[eé]dito em conta|cashback/i
 
-export function textToItems(text: string, today: string): ImportItem[] {
-  const items: ImportItem[] = []
+type Parsed = ImportItem & { sign: string }
+/** Linhas de texto (print ou PDF) -> lançamentos. A data pode estar na linha ou num cabeçalho acima; a descrição, na linha ou na de cima. */
+function parseLines(lines: string[], today: string): Parsed[] {
+  const items: Parsed[] = []
   let date = today, pending = ''
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of lines) {
     let line = raw.replace(/\s+/g, ' ').trim()
     if (!line) continue
     const d = findDate(line, today)
@@ -122,12 +124,88 @@ export function textToItems(text: string, today: string): ImportItem[] {
     const amount = parseMoney(m[3])
     if (!amount) continue
     const description = (own ? rest : pending || rest || 'Sem descrição').slice(0, 160)
-    const sign = (m[1] ?? m[2] ?? '').trim()
-    const kind: Kind = sign === '+' ? 'receita' : sign ? 'despesa' : INCOME.test(`${description} ${pending}`) ? 'receita' : 'despesa'
-    items.push({ date, description, amount, kind })
+    const sign = (m[1] ?? m[2] ?? m[4] ?? '').trim().replace(/[−–]/, '-')
+    const kind: Kind = sign === '+' || sign === 'C' ? 'receita' : sign ? 'despesa' : INCOME.test(`${description} ${pending}`) ? 'receita' : 'despesa'
+    items.push({ date, description, amount, kind, sign })
     pending = ''
   }
   return items
+}
+
+export function textToItems(text: string, today: string): ImportItem[] {
+  return parseLines(text.split(/\r?\n/), today).map(({ sign: _, ...i }) => i)
+}
+
+// ---------- OFX ----------
+/** OFX (extrato ou cartão): cada <STMTTRN> vira um lançamento. Valor negativo = saída. */
+export function ofxToItems(text: string): { items: ImportItem[]; card: boolean } {
+  const items = [...text.matchAll(/<STMTTRN>([\s\S]*?)(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>)/gi)].flatMap(([, block]) => {
+    const tag = (name: string) => block.match(new RegExp(`<${name}>([^<\\r\\n]*)`, 'i'))?.[1].trim() ?? ''
+    const d = tag('DTPOSTED').match(/^(\d{4})(\d{2})(\d{2})/)
+    const value = signedMoney(tag('TRNAMT'))
+    if (!d || !value) return []
+    const description = (tag('MEMO') || tag('NAME') || 'Sem descrição').replace(/\s+/g, ' ').slice(0, 160)
+    return [{ date: `${d[1]}-${d[2]}-${d[3]}`, description, amount: Math.abs(value), kind: (value < 0 ? 'despesa' : 'receita') as Kind }]
+  })
+  return { items, card: /<CCSTMTRS>/i.test(text) }
+}
+
+// ---------- PDF ----------
+export interface PdfText { str: string; x: number; y: number; w: number }
+const NEXT_SECTION = /pr[oó]ximas faturas|lan[cç]amentos futuros|compras parceladas\s*-\s*pr[oó]ximas/i
+const STARTS_WITH_DATE = /^\s*\d{1,2}[/.]\d{1,2}(?![\d,])|^\s*\d{1,2}\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/i
+
+function toLines(items: PdfText[]): string[] {
+  const rows: { y: number; items: PdfText[] }[] = []
+  for (const it of [...items].sort((a, b) => b.y - a.y)) {
+    const row = rows.find((r) => Math.abs(r.y - it.y) <= 3)
+    if (row) row.items.push(it); else rows.push({ y: it.y, items: [it] })
+  }
+  return rows.map((r) => r.items.sort((a, b) => a.x - b.x).reduce((s, it, i, arr) => {
+    if (!i) return it.str
+    const prev = arr[i - 1]
+    return s + (it.x - (prev.x + prev.w) > 1.5 ? ' ' : '') + it.str
+  }, '').trim()).filter(Boolean)
+}
+
+/** Fragmentos de uma página -> linhas. Fatura em duas colunas (ex.: Itaú): lê a coluna da esquerda e depois a da direita. */
+export function pageLines(items: PdfText[], pageWidth: number): string[] {
+  // Parcelas de próximas faturas ficam abaixo do título dessa seção, em qualquer coluna: corta pela altura, não pela ordem.
+  const heading = items.find((i) => NEXT_SECTION.test(i.str))
+  const clean = items.filter((i) => i.str.trim() && (!heading || i.y > heading.y + 1))
+  const dates = clean.filter((i) => STARTS_WITH_DATE.test(i.str))
+  const rightDates = dates.filter((i) => i.x > pageWidth * 0.4)
+  if (rightDates.length >= 3 && dates.length - rightDates.length >= 3) {
+    const split = Math.min(...rightDates.map((i) => i.x)) - 4
+    return [...toLines(clean.filter((i) => i.x < split)), ...toLines(clean.filter((i) => i.x >= split))]
+  }
+  return toLines(clean)
+}
+
+const PRINTED_TOTAL = /total (desta fatura|da fatura|a pagar|dos lan[cç]amentos atuais)/i
+
+/**
+ * Linhas do PDF -> lançamentos. Descobre se é extrato (saídas com "-" ou "D") ou fatura (compras sem sinal, pagamentos com "-"),
+ * e guarda o total impresso para conferir a soma.
+ */
+export function pdfToItems(pages: string[][], today: string): { items: ImportItem[]; style: 'extrato' | 'fatura'; printedTotal: number | null } {
+  let printedTotal: number | null = null
+  const lines = pages.flatMap((page) => {
+    const cut = page.findIndex((l) => NEXT_SECTION.test(l)) // parcelas futuras não são desta fatura
+    for (const l of page) if (printedTotal === null && PRINTED_TOTAL.test(l)) { const m = l.match(MONEY_IN_TEXT); if (m) printedTotal = parseMoney(m[3]) }
+    return cut >= 0 ? page.slice(0, cut) : page
+  })
+  const rows = parseLines(lines, today)
+  const negatives = rows.filter((r) => r.sign === '-' || r.sign === 'D').length
+  // O próprio documento costuma dizer o que é; se não disser, extrato tem muitas saídas com sinal e fatura tem poucas.
+  const fatura = lines.filter((l) => /fatura|cart[aã]o de cr[eé]dito/i.test(l)).length
+  const extrato = lines.filter((l) => /extrato|saldo anterior|saldo do dia|conta corrente/i.test(l)).length
+  const style = fatura !== extrato ? (fatura > extrato ? 'fatura' : 'extrato') : negatives >= Math.max(1, rows.length * 0.4) ? 'extrato' : 'fatura'
+  const items = rows.map(({ sign, ...r }): ImportItem => ({
+    ...r,
+    kind: style === 'extrato' ? (sign === '-' || sign === 'D' ? 'despesa' : 'receita') : (sign === '-' || sign === 'C' ? 'receita' : 'despesa'),
+  }))
+  return { items, style, printedTotal }
 }
 
 // ---------- Ajuda na revisão ----------
