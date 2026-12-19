@@ -2,34 +2,23 @@ import { useState } from 'react'
 import { ChevronDown, Plus, Upload } from 'lucide-react'
 import { useStore } from '../store'
 import { BankLogo, BANKS, catColor, Empty, Field, Money, MoneyInput, Seg, Sheet } from '../ui'
-import { accountBalance, brl, isoBR, parseMoney, plain, todayISO, type Account, type Category, type Kind, type Tx } from '../rules'
+import { accountBalance, addMonths, brl, isoBR, parseMoney, plain, todayISO, type Account, type Category, type Kind, type Tx } from '../rules'
 
 const TYPE_LABEL: Record<Account['type'], string> = { corrente: 'Conta corrente', poupanca: 'Poupança', carteira: 'Dinheiro', cartao: 'Cartão de crédito', outro: 'Outro' }
 const CARD_LABEL = { debito: 'Cartão de débito', credito: 'Cartão de crédito', multi: 'Cartão múltiplo (débito e crédito)' }
 type CardMode = '' | 'debito' | 'credito' | 'multi'
 const COLORS = ['#5fbf93', '#a8cf8e', '#6fb7b3', '#7aa7c7', '#9b8fd1', '#c99ad6', '#d97f8e', '#d9a05b', '#cdbb6a', '#8a9a91']
 
-export function Accounts() {
+export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'cartoes' }) {
   const { data, write, notify, openTx, setImporting } = useStore()
   const today = todayISO()
-  const [tab, setTab] = useState<'contas' | 'cartoes'>('contas')
+  const [tab, setTab] = useState<'contas' | 'cartoes'>(initialTab)
   const [form, setForm] = useState<Partial<Account> | null>(null)
   const [openBill, setOpenBill] = useState('')
   const accounts = data.accounts.filter((a) => a.type !== 'cartao')
   const cards = data.accounts.filter((a) => a.type === 'cartao')
 
-  const [payFrom, setPayFrom] = useState('')
-  // Conta que paga por padrão: a do mesmo banco do cartão; sem ela, a primeira conta.
-  const defaultPayer = (c: Account) => (accounts.find((a) => a.bank === c.bank && !a.archived) ?? accounts.find((a) => !a.archived))?.id ?? 'none'
-  async function payBill(card: Account, items: Tx[], label: string, fromId: string) {
-    const from = accounts.find((a) => a.id === fromId)
-    if (!confirm(`Marcar a ${label} como paga${from ? `, saindo de ${from.name}` : ''}?`)) return
-    const ids = items.map((t) => t.id)
-    const total = Math.round(items.reduce((s, t) => s + t.amount, 0) * 100) / 100
-    const ok = await write('txs', (q) => q.update({ paid_date: today }).in('id', ids), [], (rows) => (rows as Tx[]).map((r) => (ids.includes(r.id) ? { ...r, paid_date: today } : r)))
-    // O dinheiro sai da conta como transferência para o cartão: baixa o saldo sem contar a despesa duas vezes.
-    if (ok && from) await write('txs', (q) => q.insert({ kind: 'transferencia', description: `Pagamento da ${label} · ${card.name}`, amount: total, due_date: today, paid_date: today, account_id: from.id, to_account_id: card.id }))
-  }
+  const [paying, setPaying] = useState<{ card: Account; due: string; items: Tx[] } | null>(null)
 
   return (
     <div className="page">
@@ -73,7 +62,6 @@ export function Accounts() {
                     const items = open.filter((t) => t.due_date === due)
                     const total = items.reduce((s, t) => s + t.amount, 0)
                     const key = `${c.id}|${due}`
-                    const label = `fatura de ${isoBR(due)}`
                     return (
                       <div key={due} className="bill">
                         <button className="bill-head" aria-expanded={openBill === key} onClick={() => setOpenBill(openBill === key ? '' : key)}>
@@ -86,13 +74,7 @@ export function Accounts() {
                             <ul className="list compact">
                               {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{t.notes ?? ''}</small></div><span className="num">{brl(t.amount)}</span></li>)}
                             </ul>
-                            <Field label="Pagar com">
-                              <select value={payFrom || defaultPayer(c)} onChange={(e) => setPayFrom(e.target.value)}>
-                                {accounts.filter((a) => !a.archived).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                                <option value="none">Não descontar de nenhuma conta</option>
-                              </select>
-                            </Field>
-                            <div className="actions"><button className="btn primary grow" onClick={() => payBill(c, items, label, payFrom || defaultPayer(c))}>Marcar fatura como paga</button></div>
+                            <div className="actions"><button className="btn primary grow" onClick={() => setPaying({ card: c, due, items })}>Pagar fatura</button></div>
                           </>
                         )}
                       </div>
@@ -105,8 +87,46 @@ export function Accounts() {
           </div>
         </>
       )}
+      {paying && <PayBill {...paying} accounts={accounts} onClose={() => setPaying(null)} />}
       {form && <AccountForm account={form} onClose={() => setForm(null)} write={write} notify={notify} cards={cards} />}
     </div>
+  )
+}
+
+function PayBill({ card, due, items, accounts, onClose }: { card: Account; due: string; items: Tx[]; accounts: Account[]; onClose: () => void }) {
+  const { write, notify } = useStore()
+  const today = todayISO()
+  const total = Math.round(items.reduce((s, t) => s + t.amount, 0) * 100) / 100
+  const [amount, setAmount] = useState(plain(total))
+  const [date, setDate] = useState(today)
+  const [from, setFrom] = useState((accounts.find((a) => a.bank === card.bank && !a.archived) ?? accounts.find((a) => !a.archived))?.id ?? '')
+  const [busy, setBusy] = useState(false)
+  const paid = parseMoney(amount)
+  const rest = Math.round((total - paid) * 100) / 100
+  const nextDue = addMonths(due, 1)
+  async function save() {
+    if (paid <= 0) return notify('Informe quanto você pagou.')
+    if (rest < 0) return notify(`O valor é maior que a fatura (${brl(total)}).`)
+    setBusy(true)
+    const ids = items.map((t) => t.id)
+    // As compras desta fatura ficam quitadas; o dinheiro sai da conta como transferência; o que faltou segue em aberto no cartão.
+    const ok = await write('txs', (q) => q.update({ paid_date: date }).in('id', ids))
+    if (ok && from) await write('txs', (q) => q.insert({ kind: 'transferencia', description: `Pagamento da fatura de ${isoBR(due)} · ${card.name}`, amount: paid, due_date: date, paid_date: date, account_id: from, to_account_id: card.id }))
+    if (ok && rest > 0) await write('txs', (q) => q.insert({ kind: 'despesa', description: `Saldo restante da fatura de ${isoBR(due)}`, amount: rest, due_date: nextDue, account_id: card.id, carryover: true, notes: `Fatura de ${brl(total)}, pago ${brl(paid)} em ${isoBR(date)}` }))
+    setBusy(false)
+    if (ok) { notify(rest > 0 ? `Pagamento registrado. ${brl(rest)} seguem em aberto.` : 'Fatura paga.'); onClose() }
+  }
+  return (
+    <Sheet title={`Pagar fatura · ${card.name}`} onClose={onClose}>
+      <p className="note">Fatura de {isoBR(due)} · {items.length} {items.length === 1 ? 'lançamento' : 'lançamentos'} · total {brl(total)}</p>
+      <Field label="Quanto você pagou"><MoneyInput value={amount} onChange={setAmount} label="Quanto você pagou" /></Field>
+      <div className="row">
+        <Field label="Dia do pagamento"><input type="date" max={today} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></Field>
+        <Field label="Saiu de"><select value={from} onChange={(e) => setFrom(e.target.value)}>{accounts.filter((a) => !a.archived).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}<option value="">Nenhuma conta</option></select></Field>
+      </div>
+      {rest > 0 && <p className="note warn">Ficam {brl(rest)} em aberto, na fatura de {isoBR(nextDue)}. Juros e encargos aparecem quando você importar a próxima fatura.</p>}
+      <div className="actions"><button className="btn primary grow" disabled={busy} onClick={save}>{busy ? 'Salvando...' : rest > 0 ? 'Registrar pagamento parcial' : 'Confirmar pagamento'}</button></div>
+    </Sheet>
   )
 }
 

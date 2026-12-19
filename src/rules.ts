@@ -11,6 +11,8 @@ export interface Tx {
   source: string | null; notes: string | null; category_id: string | null; account_id: string | null; debt_id: string | null
   /** Só em transferência: conta de destino (account_id é a origem). */
   to_account_id: string | null
+  /** Resto de fatura paga em parte: dívida em aberto no cartão que não conta de novo como despesa. */
+  carryover?: boolean
 }
 export interface Goal { id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }
 export interface Investment { id: string; name: string; type: string | null; institution: string | null; archived: boolean }
@@ -110,7 +112,7 @@ export function balanceNow(accounts: Account[], txs: Tx[]): number {
 
 export interface Totals { recDone: number; recOpen: number; desDone: number; desOpen: number }
 export function rangeTotals(txs: Tx[], from: string, to: string): Totals {
-  const m = txs.filter((t) => t.due_date >= from && t.due_date <= to)
+  const m = txs.filter((t) => t.due_date >= from && t.due_date <= to && !t.carryover)
   const pick = (k: Kind, done: boolean) => sum(m.filter((t) => t.kind === k && !!t.paid_date === done).map((t) => t.amount))
   return { recDone: pick('receita', true), recOpen: pick('receita', false), desDone: pick('despesa', true), desOpen: pick('despesa', false) }
 }
@@ -181,6 +183,24 @@ export function project(accounts: Account[], txs: Tx[], fromMonth: string, month
     balance = round2(balance + rec - des)
     return { month, rec, des, balance }
   })
+}
+
+// ---------- Em aberto: lançamentos soltos e faturas ----------
+export interface OpenEntry { key: string; date: string; label: string; amount: number; accountId: string | null; tx?: Tx; cardId?: string; count: number }
+/** O que está em aberto, com as compras de cada cartão agrupadas numa linha por fatura (cartão + vencimento). */
+export function openEntries(accounts: Account[], txs: Tx[]): OpenEntry[] {
+  const cards = new Map(accounts.filter((a) => a.type === 'cartao').map((a) => [a.id, a]))
+  const out = new Map<string, OpenEntry>()
+  for (const t of txs) {
+    if (t.paid_date || t.kind === 'transferencia') continue
+    const card = t.kind === 'despesa' && t.account_id ? cards.get(t.account_id) : undefined
+    if (!card) { out.set(t.id, { key: t.id, date: t.due_date, label: t.description, amount: t.kind === 'receita' ? t.amount : -t.amount, accountId: t.account_id, tx: t, count: 1 }); continue }
+    const key = `${card.id}|${t.due_date}`
+    const e = out.get(key) ?? { key, date: t.due_date, label: `Fatura ${card.name}`, amount: 0, accountId: card.id, cardId: card.id, count: 0 }
+    e.amount = round2(e.amount - t.amount); e.count += 1
+    out.set(key, e)
+  }
+  return [...out.values()].sort((a, b) => a.date.localeCompare(b.date))
 }
 
 // ---------- Dívidas ----------

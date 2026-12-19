@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Search, Upload } from 'lucide-react'
+import { Check, CreditCard, Search, Upload } from 'lucide-react'
 import { useStore } from '../store'
 import { catColor, Empty, Money, PeriodNav, Seg } from '../ui'
 import { brl, fromISO, monthOf, monthPeriod, rangeTotals, todayISO, type Period, type Tx } from '../rules'
@@ -15,6 +15,7 @@ export function Transactions() {
 
   const cat = (t: Tx) => data.categories.find((c) => c.id === t.category_id)
   const acc = (t: Tx) => data.accounts.find((a) => a.id === t.account_id)
+  const onCard = (t: Tx) => t.kind === 'despesa' && acc(t)?.type === 'cartao'
   const q = query.trim().toLowerCase()
   // Atrasados de antes do período aparecem quando o período inclui hoje.
   const overdue = period.from <= today && today <= period.to ? data.txs.filter((t) => !t.paid_date && t.due_date < period.from && t.kind !== 'transferencia') : []
@@ -47,11 +48,11 @@ export function Transactions() {
       {!rows.length && <Empty title="Nenhum lançamento aqui" hint="Toque no + para lançar uma receita ou despesa." />}
       {days.map((day) => (
         <section key={day} className="day">
-          <h4>{fromISO(day).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}{day < today && rows.some((t) => t.due_date === day && !t.paid_date) ? <em className="tag neg">atrasado</em> : null}</h4>
+          <h4>{fromISO(day).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}{day < today && rows.some((t) => t.due_date === day && !t.paid_date && t.kind !== 'transferencia') ? <em className="tag neg">atrasado</em> : null}</h4>
           <ul className="list card">
             {rows.filter((t) => t.due_date === day).map((t) => (
               <li key={t.id} className={t.paid_date ? '' : 'open'}>
-                <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>
+{onCard(t) ? <span className="card-mark" title="Compra no cartão: a baixa é feita pela fatura"><CreditCard size={16} /></span> : <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>}
                 <div onClick={() => openTx(t)}>
                   <b><i className="dot" style={{ background: catColor(cat(t)?.color) }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
                   <small>{t.kind === 'transferencia' ? `Transferência · ${acc(t)?.name ?? 'fora'} → ${data.accounts.find((x) => x.id === t.to_account_id)?.name ?? 'fora'}` : [cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>

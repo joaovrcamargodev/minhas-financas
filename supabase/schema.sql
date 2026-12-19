@@ -115,3 +115,5 @@ alter table public.fin_transactions drop constraint fin_transactions_kind_check;
 alter table public.fin_transactions add constraint fin_transactions_kind_check check (kind in ('receita','despesa','transferencia'));
 alter table public.fin_transactions add column to_account_id uuid references public.fin_accounts(id) on delete set null;
 create index fin_transactions_to_account on public.fin_transactions(to_account_id);
+-- Saldo que sobrou de fatura paga em parte: fica em aberto no cartão, mas não conta de novo como despesa.
+alter table public.fin_transactions add column carryover boolean not null default false;

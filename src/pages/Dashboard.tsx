@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RefreshCw } from 'lucide-react'
 import { useStore } from '../store'
 import { BankLogo, catColor, Donut, Empty, Money, PeriodNav, Seg } from '../ui'
-import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, project, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
+import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, openEntries, project, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
 
 type ChartRange = '6m' | '12m' | 'ano' | 'prox'
 const CHART_RANGES: [ChartRange, string][] = [['6m', '6 meses'], ['12m', '12 meses'], ['ano', 'Ano'], ['prox', 'Próximos']]
@@ -27,14 +27,15 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
   const rec = t.recDone + t.recOpen
   const des = t.desDone + t.desOpen
   const byCategory = new Map<string, number>()
-  data.txs.filter((x) => x.kind === 'despesa' && x.due_date >= period.from && x.due_date <= period.to).forEach((x) => byCategory.set(x.category_id ?? '', (byCategory.get(x.category_id ?? '') ?? 0) + x.amount))
+  data.txs.filter((x) => x.kind === 'despesa' && !x.carryover && x.due_date >= period.from && x.due_date <= period.to).forEach((x) => byCategory.set(x.category_id ?? '', (byCategory.get(x.category_id ?? '') ?? 0) + x.amount))
   const parts = [...byCategory].map(([id, value]) => { const c = data.categories.find((k) => k.id === id); return { label: c?.name ?? 'Sem categoria', value, color: catColor(c?.color) } }).sort((a, b) => b.value - a.value)
 
   // Não responde: hoje e daqui pra frente.
   const balance = balanceNow(data.accounts, data.txs)
   const projection = project(data.accounts, data.txs, current, 7)
-  const overdue = data.txs.filter((x) => !x.paid_date && x.due_date < today && x.kind !== 'transferencia')
-  const upcoming = data.txs.filter((x) => !x.paid_date && x.due_date >= today && x.kind !== 'transferencia').sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 6)
+  const entries = openEntries(data.accounts, data.txs)
+  const overdue = entries.filter((e) => e.date < today)
+  const upcoming = entries.filter((e) => e.date >= today).slice(0, 6)
   const invested = data.investments.filter((i) => !i.archived).reduce((s, i) => s + investmentStats(data.entries.filter((e) => e.investment_id === i.id)).value, 0)
 
   // Gráfico: filtro próprio.
@@ -63,9 +64,9 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
         </section>
 
         {overdue.length > 0 && (
-          <button className="card alert" onClick={() => go('lancamentos')}>
+          <button className="card alert" onClick={() => go(overdue.every((e) => e.cardId) ? 'cartoes' : 'lancamentos')}>
             <AlertTriangle size={18} />
-            <span>{overdue.length} {overdue.length === 1 ? 'lançamento atrasado' : 'lançamentos atrasados'}, somando {brl(overdue.reduce((s, x) => s + x.amount, 0))}</span>
+            <span>{overdue.length} {overdue.length === 1 ? 'vencimento atrasado' : 'vencimentos atrasados'}, somando {brl(Math.abs(overdue.reduce((s, x) => s + x.amount, 0)))}</span>
           </button>
         )}
 
@@ -98,17 +99,17 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
           <h3>Próximos vencimentos</h3>
           {upcoming.length ? (
             <ul className="list compact">
-              {upcoming.map((x) => {
-                const acc = data.accounts.find((a) => a.id === x.account_id)
+              {upcoming.map((e) => {
+                const acc = data.accounts.find((a) => a.id === e.accountId)
                 return (
-                  <li key={x.id}>
-                    <button className="check-btn" aria-label={`Marcar ${x.description} como ${x.kind === 'receita' ? 'recebida' : 'paga'}`} onClick={() => pay(x.id)}><Check size={16} /></button>
+                  <li key={e.key} onClick={() => (e.tx ? openTx(e.tx) : go('cartoes'))}>
+                    {e.tx ? <button className="check-btn" aria-label={`Marcar ${e.label} como ${e.tx.kind === 'receita' ? 'recebida' : 'paga'}`} onClick={(ev) => { ev.stopPropagation(); pay(e.tx!.id) }}><Check size={16} /></button> : null}
                     {acc ? <BankLogo bank={acc.bank} name={acc.name} size={32} /> : null}
-                    <div onClick={() => openTx(x)}>
-                      <b>{x.description}</b>
-                      <small>{dayMonth(x.due_date)} · {acc ? acc.name : 'sem conta definida'}</small>
+                    <div>
+                      <b>{e.label}</b>
+                      <small>{dayMonth(e.date)} · {e.tx ? (acc ? acc.name : 'sem conta definida') : `${e.count} ${e.count === 1 ? 'lançamento' : 'lançamentos'} · toque para ver e pagar`}</small>
                     </div>
-                    <Money value={x.kind === 'receita' ? x.amount : -x.amount} signed />
+                    <Money value={e.amount} signed />
                   </li>
                 )
               })}

@@ -36,7 +36,7 @@ function useTheme(): [Theme, (t: Theme) => void] {
 }
 const THEMES: [Theme, string][] = [['dark', 'Escuro'], ['light', 'Claro']]
 
-const pageFromHash = () => { const p = location.hash.replace('#/', ''); return NAV.some((n) => n.id === p) || p === 'mais' ? p : 'inicio' }
+const pageFromHash = () => { const p = location.hash.replace('#/', ''); return NAV.some((n) => n.id === p) || p === 'mais' || p === 'cartoes' ? p : 'inicio' }
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
@@ -83,7 +83,7 @@ function Shell({ email }: { email: string }) {
           : page === 'dividas' ? <Debts />
           : page === 'metas' ? <Goals />
           : page === 'investimentos' ? <Investments />
-          : page === 'contas' ? <Accounts />
+          : page === 'contas' || page === 'cartoes' ? <Accounts key={page} initialTab={page === 'cartoes' ? 'cartoes' : 'contas'} />
           : page === 'categorias' ? <Categories />
           : (
             <div className="page">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
+import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, openEntries, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
 
 const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, to_account_id: null, ...p })
 const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, card_mode: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
@@ -76,6 +76,13 @@ it('transferência muda o saldo das contas, não as receitas e despesas; pagar f
   expect(accountBalance(accounts[1], txs)).toBe(300)
   expect(balanceNow(accounts, txs)).toBe(750)
   expect(monthTotals(txs, '2026-12')).toMatchObject({ recDone: 0, desDone: 200 })
+})
+
+it('em aberto: compras do cartão viram uma linha por fatura; resto de fatura não conta como despesa', () => {
+  const accounts = [acc({ id: 'a' }), acc({ id: 'c', name: 'Cartão X', type: 'cartao' })]
+  const txs = [tx({ id: '1', amount: 10, due_date: '2026-12-20', account_id: 'c' }), tx({ id: '2', amount: 5.5, due_date: '2026-12-20', account_id: 'c' }), tx({ id: '3', amount: 7, due_date: '2026-12-21', account_id: 'a' }), tx({ id: '4', amount: 30, due_date: '2027-01-20', account_id: 'c', carryover: true })]
+  expect(openEntries(accounts, txs).map((e) => [e.label, e.date, e.amount, e.count])).toEqual([['Fatura Cartão X', '2026-12-20', -15.5, 2], ['d', '2026-12-21', -7, 1], ['Fatura Cartão X', '2027-01-20', -30, 1]])
+  expect(monthTotals(txs, '2027-01').desOpen).toBe(0)
 })
 
 describe('investimentos', () => {
