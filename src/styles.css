@@ -303,3 +303,8 @@ html { -webkit-text-size-adjust: 100%; }
 .bill.current { background: var(--field); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px 12px; margin: 4px 0; }
 .more-bills { align-self: flex-start; padding: 6px 0; }
 @media (max-width: 860px) { .list li .pay-btn { padding: 6px 10px; min-height: 34px; font-size: 13.5px; } }
+/* Faturas do cartão: até ~6 visíveis, conforme a altura da tela, com rolagem própria. */
+.bills { max-height: min(430px, 52dvh); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 6px; margin-right: -6px; }
+.bills .bill-items { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.bills .bill.current { position: sticky; top: 0; z-index: 1; }
+@media (max-height: 700px) { .bills { max-height: 46dvh; } }

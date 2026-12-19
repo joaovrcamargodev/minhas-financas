@@ -19,7 +19,6 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
   const cards = data.accounts.filter((a) => a.type === 'cartao')
 
   const [paying, setPaying] = useState<{ card: Account; due: string; items: Tx[] } | null>(null)
-  const [showFuture, setShowFuture] = useState<string[]>([])
 
   return (
     <div className="page">
@@ -59,13 +58,8 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                   </div>
                   <small>{c.due_day ? `Vence todo dia ${c.due_day}` : 'Sem dia de vencimento'}{c.archived ? ' · arquivado' : ''}</small>
                   {!bills.length && <p className="note">Nenhuma fatura em aberto.</p>}
+                  {bills.length > 0 && <div className="bills">
                   {bills.map((due, i) => {
-                    // A fatura atual fica sempre visível; as futuras (parcelas já lançadas) ficam atrás de "Próximas faturas".
-                    if (i > 0 && !showFuture.includes(c.id)) return i === 1 ? (
-                      <button key="more" className="link more-bills" onClick={() => setShowFuture([...showFuture, c.id])}>
-                        Próximas faturas ({bills.length - 1}) · {brl(open.filter((t) => t.due_date !== bills[0]).reduce((s, t) => s + t.amount, 0))}
-                      </button>
-                    ) : null
                     const items = open.filter((t) => t.due_date === due)
                     const total = items.reduce((s, t) => s + t.amount, 0)
                     const key = `${c.id}|${due}`
@@ -87,7 +81,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                       </div>
                     )
                   })}
-                  {bills.length > 1 && showFuture.includes(c.id) && <button className="link more-bills" onClick={() => setShowFuture(showFuture.filter((id) => id !== c.id))}>Ocultar próximas faturas</button>}
+                  </div>}
                   <div className="actions"><button className="btn ghost grow" onClick={() => setImporting(true)}><Upload size={16} />Importar fatura</button></div>
                 </section>
               )
