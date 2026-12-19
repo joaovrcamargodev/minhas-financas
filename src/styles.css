@@ -306,5 +306,17 @@ html { -webkit-text-size-adjust: 100%; }
 /* Faturas do cartão: até ~6 visíveis, conforme a altura da tela, com rolagem própria. */
 .bills { max-height: min(430px, 52dvh); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 6px; margin-right: -6px; }
 .bills .bill-items { max-height: none; -webkit-mask-image: none; mask-image: none; }
-.bills .bill.current { position: sticky; top: 0; z-index: 1; }
 @media (max-height: 700px) { .bills { max-height: 46dvh; } }
+/* Celular: cartões em carrossel horizontal (um por vez, o próximo aparecendo na borda), bolinhas embaixo. */
+.dots, .swipe-hint { display: none; }
+@media (max-width: 860px) {
+  .grid.wide-cards { display: flex; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    margin: 0 -16px; padding: 0 16px 2px; scroll-padding: 0 16px; gap: 10px; scrollbar-width: none; }
+  .grid.wide-cards::-webkit-scrollbar { display: none; }
+  .grid.wide-cards > .card { flex: 0 0 calc(100% - 22px); scroll-snap-align: start; scroll-snap-stop: always; }
+  .dots { display: flex; justify-content: center; gap: 4px; }
+  .dots button { width: 24px; height: 24px; display: grid; place-items: center; }
+  .dots button::after { content: ""; width: 7px; height: 7px; border-radius: 99px; background: var(--subtle); transition: width .2s, background .2s; }
+  .dots button.on::after { width: 18px; background: var(--accent); }
+  .swipe-hint { display: block; margin: -4px 0 0; font-size: 13px; color: var(--muted); }
+}

@@ -18,6 +18,15 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
   const accounts = data.accounts.filter((a) => a.type !== 'cartao')
   const cards = data.accounts.filter((a) => a.type === 'cartao')
 
+  const [slide, setSlide] = useState(0)
+  const [hint, setHint] = useState(() => !localStorage.getItem('cards-swiped'))
+  // No celular os cartões viram um carrossel; o índice sai da posição da rolagem.
+  const onSlide = (el: HTMLDivElement) => {
+    const i = Math.round(el.scrollLeft / ((el.firstElementChild as HTMLElement | null)?.offsetWidth || 1))
+    if (i !== slide) setSlide(i)
+    if (i > 0 && hint) { setHint(false); localStorage.setItem('cards-swiped', '1') }
+  }
+  const goSlide = (i: number) => { const el = document.querySelector<HTMLElement>('.wide-cards'); const c = el?.children[i] as HTMLElement | undefined; if (el && c) el.scrollTo({ left: c.offsetLeft - el.offsetLeft, behavior: 'smooth' }) }
   const [paying, setPaying] = useState<{ card: Account; due: string; items: Tx[] } | null>(null)
 
   return (
@@ -46,7 +55,8 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
       {tab === 'cartoes' && (
         <>
           {!cards.length && <Empty title="Nenhum cartão de crédito" hint="Cadastre o cartão para acompanhar as faturas. As compras importadas da fatura aparecem aqui." />}
-          <div className="grid wide-cards">
+          {cards.length > 1 && hint && <p className="swipe-hint">Arraste para o lado para ver os outros cartões →</p>}
+          <div className="grid wide-cards" onScroll={(e) => onSlide(e.currentTarget)}>
             {cards.map((c) => {
               const open = data.txs.filter((t) => t.account_id === c.id && !t.paid_date && t.kind === 'despesa')
               const bills = [...new Set(open.map((t) => t.due_date))].sort()
@@ -87,6 +97,9 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
               )
             })}
           </div>
+          {cards.length > 1 && <div className="dots" role="tablist" aria-label="Cartões">
+            {cards.map((c, i) => <button key={c.id} role="tab" aria-selected={i === slide} aria-label={c.name} className={i === slide ? 'on' : ''} onClick={() => goSlide(i)} />)}
+          </div>}
         </>
       )}
       {paying && <PayBill {...paying} accounts={accounts} onClose={() => setPaying(null)} />}
