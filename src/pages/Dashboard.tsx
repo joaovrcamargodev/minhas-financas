@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check } from 'lucide-react'
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RefreshCw } from 'lucide-react'
 import { useStore } from '../store'
 import { Donut, Empty, Money, MonthNav } from '../ui'
 import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthTotals, project, shiftMonth, todayISO } from '../rules'
 
 export function Dashboard({ go }: { go: (page: string) => void }) {
-  const { data, write, openTx } = useStore()
+  const { data, write, openTx, refresh, notify } = useStore()
+  const [refreshing, setRefreshing] = useState(false)
+  const doRefresh = async () => { setRefreshing(true); await refresh(); setRefreshing(false); notify('Dados atualizados.') }
   const today = todayISO()
   const current = monthOf(today)
   const [month, setMonth] = useState(current)
@@ -30,7 +32,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
 
   return (
     <div className="page">
-      <header className="page-head"><h1>Início</h1><MonthNav month={month} onChange={setMonth} /></header>
+      <header className="page-head"><h1>Início</h1><div className="head-tools"><button className={`icon-btn bordered${refreshing ? ' spin' : ''}`} disabled={refreshing} aria-label="Atualizar dados" title="Atualizar dados" onClick={doRefresh}><RefreshCw size={18} /></button><MonthNav month={month} onChange={setMonth} /></div></header>
 
       <div className="bento">
         <section className="card hero">

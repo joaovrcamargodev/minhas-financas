@@ -17,6 +17,8 @@ interface Store {
   /** Roda uma escrita na tabela e recarrega o que mudou. Devolve true se deu certo. */
   write: (key: Key, build: (t: Table) => Result, alsoReload?: Key[]) => Promise<boolean>
   notify: (msg: string) => void
+  /** Busca tudo de novo no banco (ex.: lançou algo em outro aparelho). */
+  refresh: () => Promise<void>
   txDraft: Partial<Tx> | null
   openTx: (draft?: Partial<Tx>) => void
   closeTx: () => void
@@ -89,7 +91,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [notify, reload])
 
   return (
-    <Ctx.Provider value={{ data, loading, write, notify, txDraft, openTx: (d = {}) => setTxDraft(d), closeTx: () => setTxDraft(null), importing, setImporting }}>
+    <Ctx.Provider value={{ data, loading, write, notify, refresh: () => reload(KEYS), txDraft, openTx: (d = {}) => setTxDraft(d), closeTx: () => setTxDraft(null), importing, setImporting }}>
       {children}
       {toast && <div className="toast" role="status">{toast}</div>}
     </Ctx.Provider>
