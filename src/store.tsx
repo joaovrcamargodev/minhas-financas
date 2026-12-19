@@ -95,6 +95,14 @@ export function StoreProvider({ userId, children }: { userId: string; children: 
     })()
   }, [reload])
 
+  // Voltou para o app depois de um tempo: busca de novo (lançou em outro aparelho, ou os dados foram carregados por fora).
+  useEffect(() => {
+    let last = Date.now()
+    const onShow = () => { if (document.visibilityState === 'visible' && Date.now() - last > 30000) { last = Date.now(); reload(KEYS) } }
+    document.addEventListener('visibilitychange', onShow)
+    return () => document.removeEventListener('visibilitychange', onShow)
+  }, [reload])
+
   // Guarda a cópia local um instante depois de cada mudança.
   useEffect(() => {
     if (!synced) return

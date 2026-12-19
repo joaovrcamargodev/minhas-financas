@@ -19,7 +19,7 @@ const NAV = [
   { id: 'dividas', label: 'Dívidas', icon: Landmark },
   { id: 'metas', label: 'Metas', icon: Target },
   { id: 'investimentos', label: 'Investimentos', icon: TrendingUp },
-  { id: 'contas', label: 'Contas', icon: Wallet },
+  { id: 'contas', label: 'Contas e cartões', icon: Wallet },
   { id: 'categorias', label: 'Categorias', icon: Tags },
 ] as const
 type Theme = 'dark' | 'light'

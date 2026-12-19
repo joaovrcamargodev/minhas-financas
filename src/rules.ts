@@ -1,7 +1,7 @@
 // Regras puras do app: dinheiro, datas, séries, saldos e rendimento. Sem tela e sem banco.
 
 export type Kind = 'receita' | 'despesa'
-export interface Account { id: string; name: string; bank: string | null; type: 'corrente' | 'poupanca' | 'carteira' | 'cartao' | 'outro'; initial_balance: number; closing_day: number | null; due_day: number | null; archived: boolean }
+export interface Account { id: string; name: string; bank: string | null; card_mode: 'debito' | 'credito' | 'multi' | null; type: 'corrente' | 'poupanca' | 'carteira' | 'cartao' | 'outro'; initial_balance: number; closing_day: number | null; due_day: number | null; archived: boolean }
 export interface Category { id: string; kind: Kind; name: string; color: string }
 export interface Debt { id: string; name: string; creditor: string | null; total_amount: number; start_date: string; notes: string | null }
 export interface Tx {

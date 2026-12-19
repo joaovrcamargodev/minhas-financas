@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
 
 const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, ...p })
-const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
+const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, card_mode: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
 const inv = (kind: InvEntry['kind'], amount: number, entry_date: string, i = 0): InvEntry => ({ id: String(i), investment_id: 'i', kind, amount, entry_date, created_at: `2026-01-01T00:00:0${i}Z` })
 
 describe('dinheiro', () => {
