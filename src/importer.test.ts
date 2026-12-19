@@ -65,7 +65,7 @@ describe('texto de print', () => {
   })
 })
 
-import { ofxToItems, pageLines, pdfToItems } from './importer'
+import { ofxToItems, pageLines, pdfToItems, plainLine } from './importer'
 
 describe('OFX', () => {
   it('extrato SGML (sem fechar tags) e vírgula decimal', () => {
@@ -95,7 +95,7 @@ describe('PDF', () => {
       t('06/12', 40, 710), t('FARMACIA', 80, 710), t('45,90', 240, 710), t('12/12', 320, 710), t('POSTO', 360, 710), t('200,00', 520, 710),
       t('Compras parceladas - próximas faturas', 40, 690), t('11/01', 40, 675), t('LOJA X 03/05', 80, 675), t('150,00', 240, 675),
     ]
-    expect(pageLines(items, 595).map((l) => l.replace(/\t/g, ' '))).toEqual(['Lançamentos', '03/12 UBER TRIP 23,90', '05/12 PADARIA 12,50', '06/12 FARMACIA 45,90', 'Lançamentos', '10/12 MERCADO BH 84,10', '11/12 LOJA X 02/05 150,00', '12/12 POSTO 200,00'])
+    expect(pageLines(items, 595).map((l) => plainLine(l).replace(/\t/g, ' '))).toEqual(['Lançamentos', '03/12 UBER TRIP 23,90', '05/12 PADARIA 12,50', '06/12 FARMACIA 45,90', 'Lançamentos', '10/12 MERCADO BH 84,10', '11/12 LOJA X 02/05 150,00', '12/12 POSTO 200,00'])
   })
   it('fatura: compras sem sinal, pagamento negativo, próximas faturas fora, total impresso', () => {
     const r = pdfToItems([[
@@ -143,7 +143,7 @@ describe('layouts reais (dados sintéticos)', () => {
       '06 NOV\tANTHROPICV\tANTHROPIC.COM', 'R$ 150,00 U$ 27,65 V.DOL 5,4250\tR$ 150,00', 'TOTAL DE FULANO\tR$ 382,18',
     ]], today)
     expect(r.items.map((i) => [cleanMerchant(i.description), i.kind, i.amount])).toEqual([
-      ['PAGAMENTO-BOLETO', 'receita', 579.66], ['IOF OPERACAO EXTERIOR', 'despesa', 5.25], ['aliexpressV 12/12', 'despesa', 52.28],
+      ['PAGAMENTO-BOLETO BANCARIO', 'receita', 579.66], ['IOF OPERACAO EXTERIOR', 'despesa', 5.25], ['aliexpressV 12/12', 'despesa', 52.28],
       ['JIM.COM LOJA 06/10', 'despesa', 179.9], ['ANTHROPICV ANTHROPIC.COM', 'despesa', 150],
     ])
     expect(r.dueDate).toBe('2026-12-11')

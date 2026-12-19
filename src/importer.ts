@@ -113,57 +113,112 @@ const MONEY_IN_TEXT = /([-+−–] ?)?(?:R ?\$ ?)?([-+−–] ?)?(\d{1,3}(?:\.\d
 const SUMMARY = /\bsaldo\b|\btotal\b|limite|dispon[ií]vel|fatura atual|pagamento m[ií]nimo/i
 const INCOME = /recebid|dep[oó]sito|estorno|reembolso|sal[aá]rio|rendimento|cr[eé]dito em conta|cashback/i
 
-type Parsed = ImportItem & { sign: string }
+type Col = { x: number; text: string }
+type Parsed = ImportItem & { sign: string; cols?: Col[] }
+const MONEY_G = new RegExp(MONEY_IN_TEXT.source, 'g')
+const hasLetters = (s: string) => s.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3
+const cleanCol = (t: string) => t.replace(MONEY_G, ' ').replace(/[|•·]+/g, ' ').replace(/(^|\s)[-–](?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
+// Colunas de texto de uma linha (sem valores, sinais soltos e a data do começo). Linha de print não tem posição: x = NaN.
+const textCols = (segs: Col[], drop = '') => segs.map((s, i) => ({ x: s.x, text: cleanCol(i === 0 && drop ? s.text.replace(drop, ' ') : s.text) })).filter((c) => c.text)
+// Linha quebrada: cada pedaço vai para a coluna mais próxima ("CODE" fica com "PAGAMENTO DE PIX QR", "QUARESMA DA SILVA" com "MARIA APARECIDA").
+function mergeCols(a: Col[], b: Col[]): Col[] {
+  if ([...a, ...b].every((c) => Number.isFinite(c.x))) {
+    const out = a.map((c) => ({ ...c }))
+    for (const c of b) {
+      const near = out.reduce((best, o) => (Math.abs(o.x - c.x) < Math.abs(best.x - c.x) ? o : best), out[0])
+      if (near && Math.abs(near.x - c.x) < 40) near.text += ` ${c.text}`; else out.push({ ...c })
+    }
+    return out.sort((p, q) => p.x - q.x)
+  }
+  return b.length === a.length ? a.map((x, i) => ({ x: x.x, text: `${x.text} ${b[i].text}` }))
+    : b.length < a.length ? [...a.slice(0, -1), { ...a[a.length - 1], text: `${a[a.length - 1].text} ${b.map((c) => c.text).join(' ')}` }] : [...a, ...b]
+}
+const describe = (cols: Col[]) => cols.map((c) => c.text).join(' – ').slice(0, 160)
+// Cabeçalho de tabela, número de cartão mascarado, titular com final do cartão, rodapé: não é continuação de lançamento.
+const NOT_CONTINUATION = /^(data|valor|descri|lan[cç]amentos?\b|movimenta|benefici|saldo|total|cart[aã]o\b|despesas da fatura|resumo|p[aá]gina|per[ií]odo)|\*{2,}|^[A-ZÀ-Ú .]+ \d{4}$/i
+export const PAGE_BREAK = '\f'
+
 /** Linhas de texto (print ou PDF) -> lançamentos. A data pode estar na linha ou num cabeçalho acima; a descrição, na linha ou na de cima. */
 function parseLines(lines: string[], today: string, strict = false): Parsed[] {
   const items: Parsed[] = []
   let date = today, pending = ''
   let open: { date: string; desc: string } | null = null
+  let carry: Col[] | null = null // linhas soltas, sem data e sem valor: continuação do item de cima ou descrição do de baixo
+  const appendToLast = (cols: Col[]) => {
+    const it = items[items.length - 1]
+    if (!it) return
+    it.cols = mergeCols(it.cols ?? [{ x: NaN, text: it.description }], cols)
+    it.description = describe(it.cols)
+  }
+  const flushCarry = () => { if (carry) appendToLast(carry); carry = null }
   for (const raw of lines) {
-    let line = raw.replace(/[ \u00a0]+/g, ' ').replace(/ ?\t+ ?/g, '\t').trim()
+    if (raw === PAGE_BREAK) { flushCarry(); open = null; continue }
+    const segs: Col[] = raw.split('\t').map((s) => { const i = s.indexOf(SEG); return { x: i >= 0 ? Number(s.slice(0, i)) : NaN, text: s.slice(i + 1).replace(/[ \u00a0]+/g, ' ').trim() } }).filter((s) => s.text)
+    let line = segs.map((s) => s.text).join('\t')
     if (!line) continue
     const d = findDate(line, today)
+    let ownCols: Col[] = []
+    let startsDatedLine = false
     if (strict) {
-      // Tabela em que todo lançamento começa com a data. Linha sem data só conta como continuação de uma linha
-      // datada que ficou sem valor (descrição quebrada, compra em dólar com a cotação embaixo); o resto é cabeçalho ou texto.
+      // Tabela em que todo lançamento começa com a data. Linha sem data é continuação (descrição quebrada,
+      // compra em dólar com a cotação embaixo) ou cabeçalho; linha com valor e sem data é resumo.
       const startsDated = d && line.indexOf(d.match) === 0
-      const parcelCont = open && startsDated && /^\d{1,2}\/\d{1,2}$/.test(d!.match) // "02/02" no começo da linha de baixo é parcela
+      const bareParcel = startsDated && /^\d{1,2}\/\d{1,2}$/.test(d!.match)
       // "06/10" sozinho numa linha é a parcela do item de cima, não uma data nova.
-      if (startsDated && /^\d{1,2}\/\d{1,2}$/.test(d!.match) && !line.replace(d!.match, '').trim()) {
-        if (open) open.desc += ` ${d!.match}`; else if (items.length) items[items.length - 1].description += ` ${d!.match}`
+      if (bareParcel && !line.replace(d!.match, '').trim()) {
+        if (open) open.desc += ` ${d!.match}`; else appendToLast([{ x: NaN, text: d!.match }])
         continue
       }
-      if (startsDated && !parcelCont) { open = null; date = d!.iso; line = line.replace(d!.match, ' ').trim() }
+      startsDatedLine = !!startsDated && !(open && bareParcel)
+      if (startsDatedLine) { open = null; date = d!.iso; line = line.replace(d!.match, ' ').trim() }
       else if (open) {
         const mm = line.match(MONEY_IN_TEXT)
         if (!mm) continue
-        const extra = line.replace(new RegExp(MONEY_IN_TEXT.source, 'g'), ' ').split(/\s+/).filter((w) => w && !/\$|V\.DOL|^\d+,\d+$|^[-–]$/.test(w)).join(' ')
-        line = `${open.desc} ${extra} ${mm[0]}`.trim()
+        const extra = line.replace(MONEY_G, ' ').split(/\s+/).filter((w) => w && !/\$|V\.DOL|^\d+,\d+$|^[-–]$/.test(w)).join(' ')
+        line = `${open.desc} ${extra}\t${mm[0]}`.trim()
         date = open.date; open = null
-      } else { if (line.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3 && !MONEY_IN_TEXT.test(line)) pending = line; continue }
-      if (!MONEY_IN_TEXT.test(line)) { open = { date, desc: line }; continue }
+      } else {
+        if (MONEY_IN_TEXT.test(line)) { carry = null; continue } // total ou saldo solto
+        if (!NOT_CONTINUATION.test(line) && hasLetters(line)) carry = carry ? mergeCols(carry, textCols(segs)) : textCols(segs)
+        continue
+      }
+      if (!MONEY_IN_TEXT.test(line)) { flushCarry(); open = { date, desc: line.replace(/\t/g, ' ') }; continue }
+      ownCols = startsDatedLine ? textCols(segs, d!.match) : [{ x: NaN, text: cleanCol(line.replace(/\t/g, ' ')) }].filter((c) => c.text)
     } else if (d) { date = d.iso; line = line.replace(d.match, ' ').trim() }
     const m = line.match(MONEY_IN_TEXT)
-    if (!m) { if (line.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3) pending = line; continue }
-    const rest = line.replace(new RegExp(MONEY_IN_TEXT.source, 'g'), ' ').replace(/[|•·]+/g, ' ').replace(/(^|\s)[-–](?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
-    // Só cidade ("BELO HORIZONT") não é descrição: na fatura do Sicoob o nome fica na linha de cima.
-    const own = rest.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3 && !(pending && stripCity(rest) === '')
+    if (!m) { if (hasLetters(line)) pending = line; continue }
+    const sign = (m[1] ?? m[2] ?? m[4] ?? '').trim().replace(/[−–]/, '-')
+    const rest = line.replace(MONEY_G, ' ').replace(/[|•·]+/g, ' ').replace(/(^|\s)[-–](?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
+    if (strict) {
+      // Linha com data e valor sem sinal e sem texto: saldo do dia (extrato Itaú). O texto solto acima era do item anterior.
+      if (!hasLetters(rest) && !sign) { flushCarry(); continue }
+      // Só cidade ("BELO HORIZONT") ou nada: o nome está na linha de cima (fatura Sicoob). Senão, o texto solto era do item anterior.
+      const own = hasLetters(rest) && !(carry && stripCity(rest) === '')
+      if (own) flushCarry()
+      if (/^(saldo|total|limite|pagamento m[ií]nimo)/i.test(rest)) { carry = null; continue }
+      const cols = own ? ownCols : carry ?? ownCols
+      carry = null
+      const amount = parseMoney(m[3])
+      if (!amount) continue
+      items.push({ date, description: cols.length ? describe(cols) : 'Sem descrição', amount, kind: sign === '+' || sign === 'C' ? 'receita' : sign ? 'despesa' : 'despesa', sign, cols })
+      continue
+    }
+    const own = hasLetters(rest)
     // "Saldo disponível" numa linha e o valor na de baixo também é resumo, não lançamento.
-    // Em tabela datada, "saldo" no meio do nome é lançamento ("ROTATIVO SALDO FINANCIA"); só é resumo quando começa a linha.
-    if ((strict ? /^(saldo|total|limite|pagamento m[ií]nimo)/i.test(rest) : SUMMARY.test(line)) || (!own && SUMMARY.test(pending))) { pending = ''; continue }
+    if (SUMMARY.test(line) || (!own && SUMMARY.test(pending))) { pending = ''; continue }
     const amount = parseMoney(m[3])
     if (!amount) continue
     const description = (own ? rest : pending || rest || 'Sem descrição').slice(0, 160)
-    const sign = (m[1] ?? m[2] ?? m[4] ?? '').trim().replace(/[−–]/, '-')
     const kind: Kind = sign === '+' || sign === 'C' ? 'receita' : sign ? 'despesa' : INCOME.test(`${description} ${pending}`) ? 'receita' : 'despesa'
     items.push({ date, description, amount, kind, sign })
     pending = ''
   }
+  flushCarry()
   return items
 }
 
 export function textToItems(text: string, today: string): ImportItem[] {
-  return parseLines(text.split(/\r?\n/), today).map(({ sign: _, ...i }) => i)
+  return parseLines(text.split(/\r?\n/), today).map(({ sign: _, cols: __, ...i }) => i)
 }
 
 // ---------- OFX ----------
@@ -182,7 +237,10 @@ export function ofxToItems(text: string): { items: ImportItem[]; card: boolean }
 
 // ---------- PDF ----------
 export interface PdfText { str: string; x: number; y: number; w: number }
-const NEXT_SECTION = /pr[oó]ximas faturas|lan[cç]amentos futuros|compras parceladas\s*-\s*pr[oó]ximas|^\s*pr[oó]xima fatura\s*$/i
+const SEG = '\u001f'
+/** Linha de PDF sem as posições das colunas (só o texto, colunas separadas por tab). */
+export const plainLine = (l: string) => l.split('\t').map((s) => s.slice(s.indexOf(SEG) + 1)).join('\t')
+const NEXT_SECTION = /pr[oó]ximas faturas|compras parceladas\s*-\s*pr[oó]ximas|^\s*pr[oó]xima fatura\s*$/i
 const STARTS_WITH_DATE = /^\s*\d{1,2}[/.]\d{1,2}(?![\d,])|^\s*\d{1,2}\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/i
 
 function toLines(items: PdfText[]): string[] {
@@ -191,12 +249,15 @@ function toLines(items: PdfText[]): string[] {
     const row = rows.find((r) => Math.abs(r.y - it.y) <= 3)
     if (row) row.items.push(it); else rows.push({ y: it.y, items: [it] })
   }
-  return rows.map((r) => r.items.sort((a, b) => a.x - b.x).reduce((s, it, i, arr) => {
-    if (!i) return it.str
-    const prev = arr[i - 1]
-    const gap = it.x - (prev.x + prev.w)
-    return s + (gap > 8 ? '\t' : gap > 1.5 ? ' ' : '') + it.str
-  }, '').trim()).filter(Boolean)
+  // Cada coluna sai como "x<SEG>texto", separada por tab: a posição x permite encaixar a linha quebrada na coluna certa.
+  return rows.map((r) => {
+    const segs: { x: number; text: string }[] = []
+    r.items.sort((a, b) => a.x - b.x).forEach((it, i, arr) => {
+      const gap = i ? it.x - (arr[i - 1].x + arr[i - 1].w) : Infinity
+      if (gap > 8) segs.push({ x: it.x, text: it.str }); else segs[segs.length - 1].text += (gap > 1.5 ? ' ' : '') + it.str
+    })
+    return segs.filter((s) => s.text.trim()).map((s) => `${Math.round(s.x)}${SEG}${s.text.trim()}`).join('\t')
+  }).filter(Boolean)
 }
 
 /** Fragmentos de uma página -> linhas. Fatura em duas colunas (ex.: Itaú): lê a coluna da esquerda e depois a da direita. */
@@ -223,9 +284,9 @@ const PRINTED_TOTALS = [/despesas do m[eê]s/i, /total dos lan[cç]amentos atuai
 export function pdfToItems(pages: string[][], today: string): { items: ImportItem[]; style: 'extrato' | 'fatura'; printedTotal: number | null; dueDate: string | null } {
   const lines = pages.flatMap((page) => {
     const cut = page.findIndex((l) => NEXT_SECTION.test(l)) // parcelas futuras não são desta fatura
-    return cut >= 0 ? page.slice(0, cut) : page
+    return [...(cut >= 0 ? page.slice(0, cut) : page), PAGE_BREAK]
   })
-  const all = pages.flat()
+  const all = pages.flat().map(plainLine)
   let printedTotal: number | null = null
   for (const re of PRINTED_TOTALS) {
     const hit = all.find((l) => re.test(l) && MONEY_IN_TEXT.test(l))
@@ -235,14 +296,16 @@ export function pdfToItems(pages: string[][], today: string): { items: ImportIte
   let dueDate: string | null = null
   for (let i = 0; i < all.length && !dueDate; i++) if (/vencimento/i.test(all[i])) dueDate = findDate(`${all[i].replace(/.*vencimento/i, '')} ${all[i + 1] ?? ''}`, today)?.iso ?? null
   // Se a maioria dos lançamentos tem a data no começo da linha, exige isso de todas (evita ler cabeçalhos e tabelas de parcelamento).
-  const dated = lines.filter((l) => { const d = findDate(l.trim(), today); return d && l.trim().indexOf(d.match) === 0 && MONEY_IN_TEXT.test(l) }).length
+  const dated = lines.map(plainLine).filter((l) => { const d = findDate(l.trim(), today); return d && l.trim().indexOf(d.match) === 0 && MONEY_IN_TEXT.test(l) }).length
   const rows = parseLines(lines, today, dated >= 3)
   const negatives = rows.filter((r) => r.sign === '-' || r.sign === 'D').length
   // O próprio documento costuma dizer o que é; se não disser, extrato tem muitas saídas com sinal e fatura tem poucas.
-  const fatura = lines.filter((l) => /fatura|cart[aã]o de cr[eé]dito/i.test(l)).length
-  const extrato = lines.filter((l) => /extrato|saldo anterior|saldo do dia|conta corrente/i.test(l)).length
+  // Conta só títulos e textos (linhas sem valor): no extrato, "PAGAMENTO DE FATURA" é lançamento, não diz o tipo do documento.
+  const titles = lines.map(plainLine).filter((l) => !MONEY_IN_TEXT.test(l))
+  const fatura = titles.filter((l) => /fatura|cart[aã]o de cr[eé]dito/i.test(l)).length
+  const extrato = titles.filter((l) => /extrato|saldo anterior|saldo do dia|conta corrente/i.test(l)).length
   const style = fatura !== extrato ? (fatura > extrato ? 'fatura' : 'extrato') : negatives >= Math.max(1, rows.length * 0.4) ? 'extrato' : 'fatura'
-  const items = rows.map(({ sign, ...r }): ImportItem => ({
+  const items = rows.map(({ sign, cols: _, ...r }): ImportItem => ({
     ...r,
     // Fatura: compra vem sem sinal; crédito vem marcado ("-" no Itaú, "+" no Inter).
     kind: style === 'extrato' ? (sign === '-' || sign === 'D' ? 'despesa' : 'receita') : (sign && sign !== 'D' ? 'receita' : 'despesa'),
@@ -263,7 +326,7 @@ export function tableInfo(rows: Cell[][], today: string): { bill: boolean; dueDa
 // Fatura do Itaú cola cidade e país no fim do nome ("PADARIA E CONFEITARIABelo HorizontBRA"): tira para ficar legível.
 const CITIES = 'belo horizont|s[aã]o paulo|rio de janeir|curitiba|bras[ií]lia|contagem|nova lima|betim|osasco|barueri|porto alegre|salvador|recife|fortaleza|campinas|florian[oó]polis|goi[aâ]nia|uberl[aâ]ndia|juiz de fora|vit[oó]ria|campo grande|manaus|bel[eé]m|natal'
 const stripCity = (s: string) => s.replace(new RegExp(`\\s*(${CITIES})[a-zà-ú]*\\s*(BRA)?\\s*(\\(\\d+\\/\\d+\\))?\\s*$`, 'i'), (_m, _c, _b, parcel) => (parcel ? ` ${parcel}` : '')).replace(/\s{2,}BRA$/, '').replace(/\s{2,}/g, ' ').trim()
-export const cleanMerchant = (s: string) => stripCity(s) || s
+export const cleanMerchant = (s: string) => stripCity(s).replace(/\s*–\s*$/, '') || s
 
 /** Banco do arquivo, pelo nome do arquivo e pelo texto (para já escolher o cartão ou a conta certa). */
 const BANK_HINTS: [string, RegExp][] = [

@@ -6,7 +6,7 @@ import { brl, dayMonth, isoBR, todayISO, type Account } from './rules'
 import { cleanMerchant, detectBank, guessCategory, isDuplicate, ofxToItems, parseCSV, pdfToItems, tableInfo, tableToItems, textToItems, type Cell, type ImportItem } from './importer'
 
 type Mode = 'extrato' | 'cartao'
-type Row = ImportItem & { selected: boolean; duplicate: boolean; category_id: string }
+type Row = ImportItem & { selected: boolean; duplicate: boolean; cardPayment: boolean; category_id: string }
 
 /** Print de app em tema escuro: o OCR lê melhor preto no branco, então inverte quando a imagem é escura. */
 async function prepareImage(source: ImageBitmapSource): Promise<HTMLCanvasElement> {
@@ -61,7 +61,9 @@ export function ImportSheet() {
       const item = { ...flipped, description: cleanMerchant(flipped.description) }
       const duplicate = isDuplicate(item, data.txs)
       // Na fatura, só o pagamento da fatura anterior fica de fora; estorno é crédito de verdade.
-      return { ...item, duplicate, selected: !duplicate && !(m === 'cartao' && item.kind === 'receita' && /pagamento|d[eé]b(ito)? aut/i.test(item.description)), category_id: guessCategory(item, data.txs) }
+      // Fatura: o pagamento da fatura anterior fica de fora. Extrato: pagar a fatura é mandar dinheiro para o cartão; as compras do cartão já contam a despesa.
+      const cardPayment = m === 'cartao' ? item.kind === 'receita' && /pagamento|d[eé]b(ito)? aut/i.test(item.description) : item.kind === 'despesa' && /fatura/i.test(item.description)
+      return { ...item, duplicate, cardPayment, selected: !duplicate && !cardPayment, category_id: guessCategory(item, data.txs) }
     }))
   }
   function changeMode(m: Mode) {
@@ -159,7 +161,7 @@ export function ImportSheet() {
     setBusy(true)
     const ok = await write('txs', (t) => t.insert(chosen.map((r) => ({
       kind: r.kind, description: r.description.trim() || 'Sem descrição', amount: r.amount, category_id: r.category_id || null, account_id: accountId || null,
-      ...(mode === 'cartao' ? { due_date: billDate, paid_date: null, notes: `Compra em ${isoBR(r.date)}` } : { due_date: r.date, paid_date: r.date }),
+      ...(mode === 'cartao' ? { due_date: billDate, paid_date: null, notes: `Compra em ${isoBR(r.date)}` } : { due_date: r.date, paid_date: r.date <= today ? r.date : null }),
     }))))
     setBusy(false)
     if (ok) { notify(`${chosen.length} lançamentos importados.`); close() }
@@ -194,7 +196,7 @@ export function ImportSheet() {
             </Field>
             {mode === 'cartao' && <Field label="Vencimento da fatura"><input type="date" value={billDate} onChange={(e) => e.target.value && setBillDate(e.target.value)} /></Field>}
           </div>
-          <p className="note">{mode === 'cartao' ? 'As compras entram em aberto, na data da fatura. Quando pagar a fatura, dê baixa nelas.' : 'Entram como já pagas e recebidas, na data de cada uma.'}</p>
+          <p className="note">{mode === 'cartao' ? 'As compras entram em aberto, na data da fatura. Quando pagar a fatura, dê baixa nelas.' : 'Entram como já pagas e recebidas, na data de cada uma (as de data futura entram como previstas). Pagamento de fatura vem desmarcado: as compras do cartão já contam essa despesa.'}</p>
           {printedTotal !== null && mode === 'cartao' && (() => {
             const found = Math.round((rows.filter((r) => r.kind === 'despesa').reduce((s, r) => s + r.amount, 0) - rows.filter((r) => r.kind === 'receita' && !/pagamento/i.test(r.description)).reduce((s, r) => s + r.amount, 0)) * 100) / 100
             const ok = Math.abs(found - printedTotal) < 0.05
@@ -214,6 +216,7 @@ export function ImportSheet() {
                     <small>{dayMonth(r.date)}</small>
                     <select value={r.category_id} aria-label="Categoria" onChange={(e) => patch(i, { category_id: e.target.value })}><option value="">Sem categoria</option>{data.categories.filter((c) => c.kind === r.kind).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
                     {r.duplicate && <em className="tag">já lançado?</em>}
+                    {r.cardPayment && mode === 'extrato' && <em className="tag">pagamento de cartão</em>}
                   </div>
                 </div>
                 <button className={`num ${r.kind === 'receita' ? 'pos' : 'neg'}`} title="Trocar entre entrada e saída" onClick={() => patch(i, { kind: r.kind === 'receita' ? 'despesa' : 'receita', category_id: '' })}>{r.kind === 'receita' ? '+' : '-'}{brl(r.amount)}</button>
