@@ -113,6 +113,7 @@ export const BANKS: Record<string, { name: string; domain: string; color: string
   inter: { name: 'Inter', domain: 'inter.co', color: '#ff7a00' },
   sicoob: { name: 'Sicoob', domain: 'sicoob.com.br', color: '#003641' },
   xp: { name: 'XP', domain: 'xpi.com.br', color: '#1a1a1a' },
+  mercadopago: { name: 'Mercado Pago', domain: 'mercadopago.com.br', color: '#009ee3' },
 }
 /** Logo do banco (ícone do site oficial). Sem banco ou sem internet: iniciais da conta. */
 export function BankLogo({ bank, name, size = 28 }: { bank?: string | null; name: string; size?: number }) {

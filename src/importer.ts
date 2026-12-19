@@ -18,19 +18,22 @@ function withYear(m: number, d: number, today: string): string | null {
 
 /** Acha uma data no texto: 2026-12-19, 19/12/2026, 19/12/26, 19/12, 19 dez, 19 de dezembro de 2026. */
 export function findDate(text: string, today: string): { iso: string; match: string } | null {
+  // Vale a data que aparece primeiro na linha ("09 DEZ aliexpress 12/12": a data é 09 DEZ, 12/12 é a parcela).
+  const found: { iso: string; match: string; at: number }[] = []
   let m = text.match(/\b(\d{4})-(\d{2})-(\d{2})/)
-  if (m && valid(+m[1], +m[2], +m[3])) return { iso: `${m[1]}-${m[2]}-${m[3]}`, match: m[0] }
+  if (m && valid(+m[1], +m[2], +m[3])) found.push({ iso: `${m[1]}-${m[2]}-${m[3]}`, match: m[0], at: m.index! })
   m = text.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{4}|\d{2}))?(?![\d,])/)
   if (m) {
-    if (!m[3]) { const iso = withYear(+m[2], +m[1], today); if (iso) return { iso, match: m[0] } }
-    else { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; if (valid(y, +m[2], +m[1])) return { iso: `${y}-${pad(+m[2])}-${pad(+m[1])}`, match: m[0] } }
+    if (!m[3]) { const iso = withYear(+m[2], +m[1], today); if (iso) found.push({ iso, match: m[0], at: m.index! }) }
+    else { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; if (valid(y, +m[2], +m[1])) found.push({ iso: `${y}-${pad(+m[2])}-${pad(+m[1])}`, match: m[0], at: m.index! }) }
   }
   m = text.match(/\b(\d{1,2})\s*(?:de\s+)?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zç]*\.?(?:\s*(?:de\s+)?(\d{4}))?/i)
   if (m) {
     const mo = MONTHS.indexOf(m[2].toLowerCase()) + 1
-    if (m[3]) { if (valid(+m[3], mo, +m[1])) return { iso: `${m[3]}-${pad(mo)}-${pad(+m[1])}`, match: m[0] } }
-    else { const iso = withYear(mo, +m[1], today); if (iso) return { iso, match: m[0] } }
+    if (m[3]) { if (valid(+m[3], mo, +m[1])) found.push({ iso: `${m[3]}-${pad(mo)}-${pad(+m[1])}`, match: m[0], at: m.index! }) }
+    else { const iso = withYear(mo, +m[1], today); if (iso) found.push({ iso, match: m[0], at: m.index! }) }
   }
+  if (found.length) { const { iso, match } = found.sort((a, b) => a.at - b.at)[0]; return { iso, match } }
   if (/^\s*hoje\b/i.test(text)) return { iso: today, match: 'hoje' }
   if (/^\s*ontem\b/i.test(text)) return { iso: addDays(today, -1), match: 'ontem' }
   return null
@@ -78,7 +81,9 @@ export function tableToItems(rows: Cell[][], today: string): ImportItem[] {
   if (!dateCol || !dateCol[1]) return []
   const data = rows.filter((r) => cellDate(r[dateCol[0]], today) !== null)
   const firstData = rows.indexOf(data[0])
-  const header = (firstData > 0 ? rows[firstData - 1] : []).map((c) => (typeof c === 'string' ? c.trim() : ''))
+  // Cabeçalho: a linha de títulos mais próxima acima dos dados (pula linhas soltas como "Valor da fatura anterior").
+  const headerRow = rows.slice(Math.max(0, firstData - 4), firstData).reverse().find((r) => r.filter((c) => typeof c === 'string' && c.trim() && cellDate(c, today) === null && signedMoney(c) === null).length >= 3)
+  const header = (headerRow ?? []).map((c) => (typeof c === 'string' ? c.trim() : ''))
   const isMoney = (c: Cell) => signedMoney(c) !== null && c !== ''
   const moneyCols = cols.filter((i) => i !== dateCol[0] && !H.skip.test(header[i] ?? '') && data.filter((r) => isMoney(r[i])).length >= Math.max(1, data.length * 0.3))
   const credit = moneyCols.find((i) => H.credit.test(header[i] ?? ''))
@@ -89,38 +94,63 @@ export function tableToItems(rows: Cell[][], today: string): ImportItem[] {
   const textCols = cols.filter((i) => i !== dateCol[0] && !moneyCols.includes(i))
   const avgLen = (i: number) => data.reduce((s, r) => s + (typeof r[i] === 'string' && !isMoney(r[i]) ? (r[i] as string).trim().length : 0), 0)
   const descCol = textCols.find((i) => H.desc.test(header[i] ?? '')) ?? [...textCols].sort((a, b) => avgLen(b) - avgLen(a))[0]
+  const parcelCol = cols.find((i) => /parcel/i.test(header[i] ?? ''))
 
   return data.flatMap((r) => {
     let value: number | null
     if (credit !== undefined && debit !== undefined) value = Math.abs(signedMoney(r[credit]) ?? 0) - Math.abs(signedMoney(r[debit]) ?? 0)
     else value = amountCol === undefined ? null : signedMoney(r[amountCol])
     if (!value) return []
-    const description = String(descCol === undefined ? '' : r[descCol] ?? '').replace(/\s+/g, ' ').trim().slice(0, 160) || 'Sem descrição'
+    const parcel = parcelCol === undefined ? null : String(r[parcelCol] ?? '').match(/(\d+)\s*(?:de|\/)\s*(\d+)/)
+    const description = (String(descCol === undefined ? '' : r[descCol] ?? '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Sem descrição') + (parcel ? ` (${parcel[1]}/${parcel[2]})` : '')
     return [{ date: cellDate(r[dateCol[0]], today)!, description, amount: Math.abs(Math.round(value * 100) / 100), kind: value < 0 ? 'despesa' : 'receita' } satisfies ImportItem]
   })
 }
 
 // ---------- Texto de print (OCR) -> itens ----------
-const MONEY_IN_TEXT = /([-+−–]\s*)?(?:R\s?\$\s*)?([-+−–]\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)(?:\s?([DC])\b)?/
+// Sinal só conta colado ao valor (no máximo um espaço). No PDF, colunas distantes vêm separadas por tab: o "-" da coluna vizinha não vira sinal.
+const MONEY_IN_TEXT = /([-+−–] ?)?(?:R ?\$ ?)?([-+−–] ?)?(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)(?: ?([DC])\b)?/
 const SUMMARY = /\bsaldo\b|\btotal\b|limite|dispon[ií]vel|fatura atual|pagamento m[ií]nimo/i
 const INCOME = /recebid|dep[oó]sito|estorno|reembolso|sal[aá]rio|rendimento|cr[eé]dito em conta|cashback/i
 
 type Parsed = ImportItem & { sign: string }
 /** Linhas de texto (print ou PDF) -> lançamentos. A data pode estar na linha ou num cabeçalho acima; a descrição, na linha ou na de cima. */
-function parseLines(lines: string[], today: string): Parsed[] {
+function parseLines(lines: string[], today: string, strict = false): Parsed[] {
   const items: Parsed[] = []
   let date = today, pending = ''
+  let open: { date: string; desc: string } | null = null
   for (const raw of lines) {
-    let line = raw.replace(/\s+/g, ' ').trim()
+    let line = raw.replace(/[ \u00a0]+/g, ' ').replace(/ ?\t+ ?/g, '\t').trim()
     if (!line) continue
     const d = findDate(line, today)
-    if (d) { date = d.iso; line = line.replace(d.match, ' ').trim() }
+    if (strict) {
+      // Tabela em que todo lançamento começa com a data. Linha sem data só conta como continuação de uma linha
+      // datada que ficou sem valor (descrição quebrada, compra em dólar com a cotação embaixo); o resto é cabeçalho ou texto.
+      const startsDated = d && line.indexOf(d.match) === 0
+      const parcelCont = open && startsDated && /^\d{1,2}\/\d{1,2}$/.test(d!.match) // "02/02" no começo da linha de baixo é parcela
+      // "06/10" sozinho numa linha é a parcela do item de cima, não uma data nova.
+      if (startsDated && /^\d{1,2}\/\d{1,2}$/.test(d!.match) && !line.replace(d!.match, '').trim()) {
+        if (open) open.desc += ` ${d!.match}`; else if (items.length) items[items.length - 1].description += ` ${d!.match}`
+        continue
+      }
+      if (startsDated && !parcelCont) { open = null; date = d!.iso; line = line.replace(d!.match, ' ').trim() }
+      else if (open) {
+        const mm = line.match(MONEY_IN_TEXT)
+        if (!mm) continue
+        const extra = line.replace(new RegExp(MONEY_IN_TEXT.source, 'g'), ' ').split(/\s+/).filter((w) => w && !/\$|V\.DOL|^\d+,\d+$|^[-–]$/.test(w)).join(' ')
+        line = `${open.desc} ${extra} ${mm[0]}`.trim()
+        date = open.date; open = null
+      } else { if (line.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3 && !MONEY_IN_TEXT.test(line)) pending = line; continue }
+      if (!MONEY_IN_TEXT.test(line)) { open = { date, desc: line }; continue }
+    } else if (d) { date = d.iso; line = line.replace(d.match, ' ').trim() }
     const m = line.match(MONEY_IN_TEXT)
     if (!m) { if (line.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3) pending = line; continue }
-    const rest = line.replace(new RegExp(MONEY_IN_TEXT.source, 'g'), ' ').replace(/[|•·]+/g, ' ').replace(/\s+/g, ' ').trim()
-    const own = rest.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3
+    const rest = line.replace(new RegExp(MONEY_IN_TEXT.source, 'g'), ' ').replace(/[|•·]+/g, ' ').replace(/(^|\s)[-–](?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
+    // Só cidade ("BELO HORIZONT") não é descrição: na fatura do Sicoob o nome fica na linha de cima.
+    const own = rest.replace(/[^a-zA-ZÀ-ú]/g, '').length >= 3 && !(pending && stripCity(rest) === '')
     // "Saldo disponível" numa linha e o valor na de baixo também é resumo, não lançamento.
-    if (SUMMARY.test(line) || (!own && SUMMARY.test(pending))) { pending = ''; continue }
+    // Em tabela datada, "saldo" no meio do nome é lançamento ("ROTATIVO SALDO FINANCIA"); só é resumo quando começa a linha.
+    if ((strict ? /^(saldo|total|limite|pagamento m[ií]nimo)/i.test(rest) : SUMMARY.test(line)) || (!own && SUMMARY.test(pending))) { pending = ''; continue }
     const amount = parseMoney(m[3])
     if (!amount) continue
     const description = (own ? rest : pending || rest || 'Sem descrição').slice(0, 160)
@@ -152,7 +182,7 @@ export function ofxToItems(text: string): { items: ImportItem[]; card: boolean }
 
 // ---------- PDF ----------
 export interface PdfText { str: string; x: number; y: number; w: number }
-const NEXT_SECTION = /pr[oó]ximas faturas|lan[cç]amentos futuros|compras parceladas\s*-\s*pr[oó]ximas/i
+const NEXT_SECTION = /pr[oó]ximas faturas|lan[cç]amentos futuros|compras parceladas\s*-\s*pr[oó]ximas|^\s*pr[oó]xima fatura\s*$/i
 const STARTS_WITH_DATE = /^\s*\d{1,2}[/.]\d{1,2}(?![\d,])|^\s*\d{1,2}\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/i
 
 function toLines(items: PdfText[]): string[] {
@@ -164,7 +194,8 @@ function toLines(items: PdfText[]): string[] {
   return rows.map((r) => r.items.sort((a, b) => a.x - b.x).reduce((s, it, i, arr) => {
     if (!i) return it.str
     const prev = arr[i - 1]
-    return s + (it.x - (prev.x + prev.w) > 1.5 ? ' ' : '') + it.str
+    const gap = it.x - (prev.x + prev.w)
+    return s + (gap > 8 ? '\t' : gap > 1.5 ? ' ' : '') + it.str
   }, '').trim()).filter(Boolean)
 }
 
@@ -182,20 +213,30 @@ export function pageLines(items: PdfText[], pageWidth: number): string[] {
   return toLines(clean)
 }
 
-const PRINTED_TOTAL = /total (desta fatura|da fatura|a pagar|dos lan[cç]amentos atuais)/i
+// Em ordem de preferência: o total só das compras do período bate com a soma; o total a pagar pode incluir saldo anterior.
+const PRINTED_TOTALS = [/despesas do m[eê]s/i, /total dos lan[cç]amentos atuais/i, /total (desta|da sua|da) fatura|fatura atual/i]
 
 /**
  * Linhas do PDF -> lançamentos. Descobre se é extrato (saídas com "-" ou "D") ou fatura (compras sem sinal, pagamentos com "-"),
  * e guarda o total impresso para conferir a soma.
  */
-export function pdfToItems(pages: string[][], today: string): { items: ImportItem[]; style: 'extrato' | 'fatura'; printedTotal: number | null } {
-  let printedTotal: number | null = null
+export function pdfToItems(pages: string[][], today: string): { items: ImportItem[]; style: 'extrato' | 'fatura'; printedTotal: number | null; dueDate: string | null } {
   const lines = pages.flatMap((page) => {
     const cut = page.findIndex((l) => NEXT_SECTION.test(l)) // parcelas futuras não são desta fatura
-    for (const l of page) if (printedTotal === null && PRINTED_TOTAL.test(l)) { const m = l.match(MONEY_IN_TEXT); if (m) printedTotal = parseMoney(m[3]) }
     return cut >= 0 ? page.slice(0, cut) : page
   })
-  const rows = parseLines(lines, today)
+  const all = pages.flat()
+  let printedTotal: number | null = null
+  for (const re of PRINTED_TOTALS) {
+    const hit = all.find((l) => re.test(l) && MONEY_IN_TEXT.test(l))
+    if (hit) { printedTotal = parseMoney(hit.match(MONEY_IN_TEXT)![3]); break }
+  }
+  // Vencimento: data na mesma linha de "vencimento" ou na de baixo.
+  let dueDate: string | null = null
+  for (let i = 0; i < all.length && !dueDate; i++) if (/vencimento/i.test(all[i])) dueDate = findDate(`${all[i].replace(/.*vencimento/i, '')} ${all[i + 1] ?? ''}`, today)?.iso ?? null
+  // Se a maioria dos lançamentos tem a data no começo da linha, exige isso de todas (evita ler cabeçalhos e tabelas de parcelamento).
+  const dated = lines.filter((l) => { const d = findDate(l.trim(), today); return d && l.trim().indexOf(d.match) === 0 && MONEY_IN_TEXT.test(l) }).length
+  const rows = parseLines(lines, today, dated >= 3)
   const negatives = rows.filter((r) => r.sign === '-' || r.sign === 'D').length
   // O próprio documento costuma dizer o que é; se não disser, extrato tem muitas saídas com sinal e fatura tem poucas.
   const fatura = lines.filter((l) => /fatura|cart[aã]o de cr[eé]dito/i.test(l)).length
@@ -203,10 +244,33 @@ export function pdfToItems(pages: string[][], today: string): { items: ImportIte
   const style = fatura !== extrato ? (fatura > extrato ? 'fatura' : 'extrato') : negatives >= Math.max(1, rows.length * 0.4) ? 'extrato' : 'fatura'
   const items = rows.map(({ sign, ...r }): ImportItem => ({
     ...r,
-    kind: style === 'extrato' ? (sign === '-' || sign === 'D' ? 'despesa' : 'receita') : (sign === '-' || sign === 'C' ? 'receita' : 'despesa'),
+    // Fatura: compra vem sem sinal; crédito vem marcado ("-" no Itaú, "+" no Inter).
+    kind: style === 'extrato' ? (sign === '-' || sign === 'D' ? 'despesa' : 'receita') : (sign && sign !== 'D' ? 'receita' : 'despesa'),
   }))
-  return { items, style, printedTotal }
+  return { items, style, printedTotal, dueDate }
 }
+
+/** Planilha de fatura: diz que é fatura e traz o vencimento (célula "Vencimento" com a data logo abaixo ou ao lado). */
+export function tableInfo(rows: Cell[][], today: string): { bill: boolean; dueDate: string | null } {
+  const bill = rows.some((r) => r.some((c) => typeof c === 'string' && /fatura|cart[aã]o de cr[eé]dito/i.test(c)))
+  for (let i = 0; i < rows.length; i++) for (let j = 0; j < rows[i].length; j++) {
+    if (typeof rows[i][j] !== 'string' || !/^\s*(data de )?vencimento\s*$/i.test(rows[i][j] as string)) continue
+    for (const c of [rows[i + 1]?.[j], rows[i][j + 1], rows[i + 2]?.[j]]) { const d = cellDate(c, today); if (d) return { bill, dueDate: d } }
+  }
+  return { bill, dueDate: null }
+}
+
+// Fatura do Itaú cola cidade e país no fim do nome ("PADARIA E CONFEITARIABelo HorizontBRA"): tira para ficar legível.
+const CITIES = 'belo horizont|s[aã]o paulo|rio de janeir|curitiba|bras[ií]lia|contagem|nova lima|betim|osasco|barueri|porto alegre|salvador|recife|fortaleza|campinas|florian[oó]polis|goi[aâ]nia|uberl[aâ]ndia|juiz de fora|vit[oó]ria|campo grande|manaus|bel[eé]m|natal'
+const stripCity = (s: string) => s.replace(new RegExp(`\\s*(${CITIES})[a-zà-ú]*\\s*(BRA)?\\s*(\\(\\d+\\/\\d+\\))?\\s*$`, 'i'), (_m, _c, _b, parcel) => (parcel ? ` ${parcel}` : '')).replace(/\s{2,}BRA$/, '').replace(/\s{2,}/g, ' ').trim()
+export const cleanMerchant = (s: string) => stripCity(s) || s
+
+/** Banco do arquivo, pelo nome do arquivo e pelo texto (para já escolher o cartão ou a conta certa). */
+const BANK_HINTS: [string, RegExp][] = [
+  ['sicoob', /sicoob/i], ['inter', /bancointer|banco inter|conta inter|inter loop|fatura[-_ ]inter/i], ['itau', /ita[uú]/i],
+  ['mercadopago', /mercado ?pago/i], ['xp', /\bxp\b|xp investimentos|xpi\.com/i],
+]
+export const detectBank = (text: string) => BANK_HINTS.find(([, re]) => re.test(text))?.[0] ?? null
 
 // ---------- Ajuda na revisão ----------
 const norm = (s: string) => s.toLowerCase().replace(/\d+/g, '').replace(/\s+/g, ' ').trim()

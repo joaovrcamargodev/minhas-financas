@@ -3,7 +3,7 @@ import { FileUp } from 'lucide-react'
 import { useStore } from './store'
 import { Field, Seg, Sheet } from './ui'
 import { brl, dayMonth, isoBR, todayISO, type Account } from './rules'
-import { guessCategory, isDuplicate, ofxToItems, parseCSV, pdfToItems, tableToItems, textToItems, type Cell, type ImportItem } from './importer'
+import { cleanMerchant, detectBank, guessCategory, isDuplicate, ofxToItems, parseCSV, pdfToItems, tableInfo, tableToItems, textToItems, type Cell, type ImportItem } from './importer'
 
 type Mode = 'extrato' | 'cartao'
 type Row = ImportItem & { selected: boolean; duplicate: boolean; category_id: string }
@@ -57,10 +57,11 @@ export function ImportSheet() {
   // No arquivo da fatura as compras vêm positivas; no extrato, saída vem negativa. Em fatura o sinal inverte.
   function build(src: { items: ImportItem[]; fromTable: boolean }, m: Mode) {
     setRows(src.items.map((i) => {
-      const item: ImportItem = m === 'cartao' && src.fromTable ? { ...i, kind: i.kind === 'receita' ? 'despesa' : 'receita' } : i
+      const flipped: ImportItem = m === 'cartao' && src.fromTable ? { ...i, kind: i.kind === 'receita' ? 'despesa' : 'receita' } : i
+      const item = { ...flipped, description: cleanMerchant(flipped.description) }
       const duplicate = isDuplicate(item, data.txs)
       // Na fatura, só o pagamento da fatura anterior fica de fora; estorno é crédito de verdade.
-      return { ...item, duplicate, selected: !duplicate && !(m === 'cartao' && item.kind === 'receita' && /pagamento/i.test(item.description)), category_id: guessCategory(item, data.txs) }
+      return { ...item, duplicate, selected: !duplicate && !(m === 'cartao' && item.kind === 'receita' && /pagamento|d[eé]b(ito)? aut/i.test(item.description)), category_id: guessCategory(item, data.txs) }
     }))
   }
   function changeMode(m: Mode) {
@@ -76,6 +77,8 @@ export function ImportSheet() {
     const items: ImportItem[] = []
     let fromTable = false
     let forced: Mode | null = null
+    let due: string | null = null
+    let hint = ''
     setPrintedTotal(null)
     try {
       for (const f of Array.from(files)) {
@@ -90,6 +93,8 @@ export function ImportSheet() {
             const res = pdfToItems(pages, today)
             items.push(...res.items)
             forced = res.style === 'fatura' ? 'cartao' : 'extrato'
+            due = res.dueDate
+            hint += ` ${f.name} ${pages.flat().join(' ')}`
             setPrintedTotal(res.printedTotal)
           } catch (e) {
             if (e instanceof PdfCancelled) { setStatus(''); return }
@@ -102,17 +107,28 @@ export function ImportSheet() {
           const res = ofxToItems(text)
           items.push(...res.items)
           if (res.card) forced = 'cartao'
+          hint += ` ${f.name} ${text.slice(0, 5000)}`
         } else if (/\.xlsx$/i.test(f.name)) {
           setStatus('Lendo a planilha...')
           const { readSheet } = await import('read-excel-file/universal-single-thread')
-          items.push(...tableToItems((await readSheet(f)) as Cell[][], today)); fromTable = true
+          const sheet = (await readSheet(f)) as Cell[][]
+          const info = tableInfo(sheet, today)
+          if (info.bill) forced = 'cartao'
+          due = info.dueDate
+          hint += ` ${f.name} ${sheet.flat().filter((c) => typeof c === 'string').join(' ')}`
+          items.push(...tableToItems(sheet, today)); fromTable = true
         } else if (/\.xls$/i.test(f.name)) {
           notify('Excel antigo (.xls) não é aceito. Salve como .xlsx ou CSV.')
         } else {
           const buffer = await f.arrayBuffer()
           let text = new TextDecoder('utf-8').decode(buffer)
           if (text.includes('\uFFFD')) text = new TextDecoder('windows-1252').decode(buffer) // extrato de banco costuma vir em Latin-1
-          items.push(...tableToItems(parseCSV(text), today)); fromTable = true
+          const sheet = parseCSV(text)
+          const info = tableInfo(sheet, today)
+          if (info.bill) forced = 'cartao'
+          due = info.dueDate
+          hint += ` ${f.name} ${text.slice(0, 5000)}`
+          items.push(...tableToItems(sheet, today)); fromTable = true
         }
       }
     } catch (e) {
@@ -125,9 +141,13 @@ export function ImportSheet() {
     // Fatura quase só tem valor positivo (compras); extrato mistura entradas e saídas.
     const guess: Mode = forced ?? (fromTable && items.filter((i) => i.kind === 'receita').length >= items.length * 0.7 ? 'cartao' : 'extrato')
     setRaw(src); setMode(guess)
-    const account = data.accounts.find((a) => !a.archived && (guess === 'cartao') === (a.type === 'cartao'))
+    // Conta do mesmo banco do arquivo: na fatura, o cartão desse banco; senão a conta; senão a primeira do tipo certo.
+    const bank = detectBank(hint)
+    const active = data.accounts.filter((a) => !a.archived)
+    const isCard = (a: (typeof active)[number]) => (guess === 'cartao') === (a.type === 'cartao')
+    const account = active.find((a) => a.bank === bank && isCard(a)) ?? active.find((a) => a.bank === bank) ?? active.find(isCard)
     setAccountId(account?.id ?? '')
-    if (guess === 'cartao') setBillDate(nextDue(account, today))
+    if (guess === 'cartao') setBillDate(due ?? nextDue(account, today))
     build(src, guess)
   }
 

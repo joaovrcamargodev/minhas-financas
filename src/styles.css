@@ -239,8 +239,8 @@ select { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 
 .year-nav { display: flex; align-items: center; gap: 4px; } .year-nav strong { min-width: 48px; text-align: center; }
 .bank-logo { display: inline-grid; place-items: center; border-radius: 8px; flex: none; font-weight: 700; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); }
 .bank-logo img { display: block; border-radius: 4px; }
-.bank-picker { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-.bank-picker button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: 12.5px; font-weight: 550; color: var(--muted); }
+.bank-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.bank-picker button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; text-align: center; line-height: 1.2; border-radius: var(--r-sm); background: var(--field); border: 1px solid var(--line); font-size: 12.5px; font-weight: 550; color: var(--muted); }
 .bank-picker button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
 .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .chart-head h3 { margin: 0; }

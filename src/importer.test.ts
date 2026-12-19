@@ -95,7 +95,7 @@ describe('PDF', () => {
       t('06/12', 40, 710), t('FARMACIA', 80, 710), t('45,90', 240, 710), t('12/12', 320, 710), t('POSTO', 360, 710), t('200,00', 520, 710),
       t('Compras parceladas - próximas faturas', 40, 690), t('11/01', 40, 675), t('LOJA X 03/05', 80, 675), t('150,00', 240, 675),
     ]
-    expect(pageLines(items, 595)).toEqual(['Lançamentos', '03/12 UBER TRIP 23,90', '05/12 PADARIA 12,50', '06/12 FARMACIA 45,90', 'Lançamentos', '10/12 MERCADO BH 84,10', '11/12 LOJA X 02/05 150,00', '12/12 POSTO 200,00'])
+    expect(pageLines(items, 595).map((l) => l.replace(/\t/g, ' '))).toEqual(['Lançamentos', '03/12 UBER TRIP 23,90', '05/12 PADARIA 12,50', '06/12 FARMACIA 45,90', 'Lançamentos', '10/12 MERCADO BH 84,10', '11/12 LOJA X 02/05 150,00', '12/12 POSTO 200,00'])
   })
   it('fatura: compras sem sinal, pagamento negativo, próximas faturas fora, total impresso', () => {
     const r = pdfToItems([[
@@ -112,5 +112,57 @@ describe('PDF', () => {
     const r = pdfToItems([['Data Lançamento Valor Saldo', '01/12/2026 PIX RECEBIDO NEXUS 6.800,00 9.000,00', '02/12/2026 ALUGUEL -2.100,00 6.900,00', '03/12/2026 TARIFA 12,90 D', '03/12/2026 SALDO DO DIA 6.887,10']], '2026-12-19')
     expect(r.style).toBe('extrato')
     expect(r.items.map((i) => [i.description, i.kind, i.amount])).toEqual([['PIX RECEBIDO NEXUS', 'receita', 6800], ['ALUGUEL', 'despesa', 2100], ['TARIFA', 'despesa', 12.9]])
+  })
+})
+
+import { cleanMerchant, detectBank, findDate as fd, tableInfo } from './importer'
+
+describe('layouts reais (dados sintéticos)', () => {
+  const today = '2026-12-19'
+  it('data que aparece primeiro vence a parcela', () => {
+    expect(fd('09 DEZ aliexpressV 12/12 SAO PAULO R$ 52,28', today)?.match).toBe('09 DEZ')
+    expect(fd('24 de nov. 2026 PAGAMENTO ON LINE', today)?.iso).toBe('2026-11-24')
+  })
+  it('Inter: cabeçalho de página e opções de parcelamento fora, "-" do beneficiário não é sinal, "+" é crédito', () => {
+    const r = pdfToItems([
+      ['FULANO\t5555****2288\t20/12/2026\tR$1.135,45', '1 + 2 de R$ 425,22\tR$ 1.275,66', 'Despesas do mês\tR$ 129,51', 'Data de Vencimento', '20/12/2026'],
+      ['Data\tMovimentação\tBeneficiário\tValor', '24 de nov. 2026\tPAGAMENTO ON LINE\t-\t+ R$ 491,07', '11 de dez. 2026\tROTATIVO SALDO FINANCIA\t-\tR$ 3,34',
+        '30 de set. 2026\tMP *PAGTESOURO (Parcela 03 de 05)\t-\tR$ 102,87', '03 de dez. 2026\tAPPLE.COM/BILL\t-\tR$ 23,30', 'Total CARTÃO 5555****2288\tR$ 129,51'],
+    ], today)
+    expect(r.items.map((i) => [i.description, i.kind, i.amount])).toEqual([
+      ['PAGAMENTO ON LINE', 'receita', 491.07], ['ROTATIVO SALDO FINANCIA', 'despesa', 3.34], ['MP *PAGTESOURO (Parcela 03 de 05)', 'despesa', 102.87], ['APPLE.COM/BILL', 'despesa', 23.3],
+    ])
+    expect(r.printedTotal).toBe(129.51)
+    expect(r.dueDate).toBe('2026-12-20')
+  })
+  it('Sicoob: descrição e parcela em linhas separadas da data, compra em dólar, linha de saldo', () => {
+    const r = pdfToItems([[
+      'Esta é a fatura de dezembro', 'VENCIMENTO', ' 11 DEZ 2026', 'LANÇAMENTOS - SICOOB VISA GOLD', 'SALDO ANTERIOR\tR$ 3.063,75',
+      'PAGAMENTO-BOLETO', '06 NOV\t-R$ 579,66', 'BANCARIO', '06 NOV\tIOF OPERACAO EXTERIOR\tR$ 5,25',
+      '09 DEZ\taliexpressV 12/12\tSAO PAULO\tR$ 52,28', 'JIM.COM LOJA', '08 JUN\tBELO HORIZONT\tR$ 179,90', '06/10',
+      '06 NOV\tANTHROPICV\tANTHROPIC.COM', 'R$ 150,00 U$ 27,65 V.DOL 5,4250\tR$ 150,00', 'TOTAL DE FULANO\tR$ 382,18',
+    ]], today)
+    expect(r.items.map((i) => [cleanMerchant(i.description), i.kind, i.amount])).toEqual([
+      ['PAGAMENTO-BOLETO', 'receita', 579.66], ['IOF OPERACAO EXTERIOR', 'despesa', 5.25], ['aliexpressV 12/12', 'despesa', 52.28],
+      ['JIM.COM LOJA 06/10', 'despesa', 179.9], ['ANTHROPICV ANTHROPIC.COM', 'despesa', 150],
+    ])
+    expect(r.dueDate).toBe('2026-12-11')
+  })
+  it('Itaú (planilha): cabeçalho acima de linha solta, parcela em coluna, vencimento, cidade colada no nome', () => {
+    const rows = [
+      [null, 'Fatura fechada - Dezembro/2026'], [null, null, null, null, 'Valor total', 'Vencimento'], [null, null, null, null, 267.94, new Date(Date.UTC(2026, 11, 22))],
+      [null, 'Data', 'Lançamento', 'Parcelamento', 'Valor', 'Número final'], [null, null, 'Valor da fatura anterior', null, 928.11],
+      [null, new Date(Date.UTC(2026, 11, 12)), 'PADARIA E CONFEITARIABelo HorizontBRA', '', 22.48, '****1111'],
+      [null, new Date(Date.UTC(2026, 4, 26)), 'VERDE DISTRIBUIDORABELO HORIZONTBRA', 'Parcela 10 de 10', 161.97, '****1111'],
+      [null, new Date(Date.UTC(2026, 11, 11)), 'PAGAMENTO COM SALDO', '', -460, '****1111'],
+    ]
+    expect(tableInfo(rows, today)).toEqual({ bill: true, dueDate: '2026-12-22' })
+    expect(tableToItems(rows, today).map((i) => [cleanMerchant(i.description), i.amount])).toEqual([['PADARIA E CONFEITARIA', 22.48], ['VERDE DISTRIBUIDORA (10/10)', 161.97], ['PAGAMENTO COM SALDO', 460]])
+  })
+  it('banco pelo arquivo', () => {
+    expect(detectBank('fatura-inter-2026-12.pdf www.bancointer.com.br')).toBe('inter')
+    expect(detectBank('fatura.pdf SICOOB CARD')).toBe('sicoob')
+    expect(detectBank('Fatura_Itau_20261219.xlsx')).toBe('itau')
+    expect(detectBank('IOF internacional')).toBeNull()
   })
 })
