@@ -133,9 +133,10 @@ function mergeCols(a: Col[], b: Col[]): Col[] {
   return b.length === a.length ? a.map((x, i) => ({ x: x.x, text: `${x.text} ${b[i].text}` }))
     : b.length < a.length ? [...a.slice(0, -1), { ...a[a.length - 1], text: `${a[a.length - 1].text} ${b.map((c) => c.text).join(' ')}` }] : [...a, ...b]
 }
-const describe = (cols: Col[]) => cols.map((c) => c.text).join(' – ').slice(0, 160)
+// Colunas viram "Lançamento – Descrição"; coluna só de números (parcela "12/12") cola na anterior.
+const describe = (cols: Col[]) => cols.map((c) => c.text).reduce((s, t, i) => (!i ? t : /[a-zA-ZÀ-ú]/.test(t) ? `${s} – ${t}` : `${s} ${t}`), '').slice(0, 160)
 // Cabeçalho de tabela, número de cartão mascarado, titular com final do cartão, rodapé: não é continuação de lançamento.
-const NOT_CONTINUATION = /^(data|valor|descri|lan[cç]amentos?\b|movimenta|benefici|saldo|total|cart[aã]o\b|despesas da fatura|resumo|p[aá]gina|per[ií]odo)|\*{2,}|^[A-ZÀ-Ú .]+ \d{4}$/i
+const NOT_CONTINUATION = /^(data|valor|descri|lan[cç]amentos?\b|movimenta|benefici|saldo|total|cart[aã]o\b|despesas da fatura|resumo|p[aá]gina|per[ií]odo)|\*{2,}|^[A-ZÀ-Ú .]+ \d{4}$|V\.DOL|U\$/i
 export const PAGE_BREAK = '\f'
 
 /** Linhas de texto (print ou PDF) -> lançamentos. A data pode estar na linha ou num cabeçalho acima; a descrição, na linha ou na de cima. */
@@ -144,6 +145,7 @@ function parseLines(lines: string[], today: string, strict = false): Parsed[] {
   let date = today, pending = ''
   let open: { date: string; desc: string } | null = null
   let carry: Col[] | null = null // linhas soltas, sem data e sem valor: continuação do item de cima ou descrição do de baixo
+  let carried = 0 // mais de 2 linhas soltas seguidas é texto da página (aviso, propaganda), não lançamento
   const appendToLast = (cols: Col[]) => {
     const it = items[items.length - 1]
     if (!it) return
@@ -152,7 +154,7 @@ function parseLines(lines: string[], today: string, strict = false): Parsed[] {
   }
   const flushCarry = () => { if (carry) appendToLast(carry); carry = null }
   for (const raw of lines) {
-    if (raw === PAGE_BREAK) { flushCarry(); open = null; continue }
+    if (raw === PAGE_BREAK) { flushCarry(); open = null; carried = 0; continue }
     const segs: Col[] = raw.split('\t').map((s) => { const i = s.indexOf(SEG); return { x: i >= 0 ? Number(s.slice(0, i)) : NaN, text: s.slice(i + 1).replace(/[ \u00a0]+/g, ' ').trim() } }).filter((s) => s.text)
     let line = segs.map((s) => s.text).join('\t')
     if (!line) continue
@@ -170,6 +172,7 @@ function parseLines(lines: string[], today: string, strict = false): Parsed[] {
         continue
       }
       startsDatedLine = !!startsDated && !(open && bareParcel)
+      if (startsDatedLine) carried = 0
       if (startsDatedLine) { open = null; date = d!.iso; line = line.replace(d!.match, ' ').trim() }
       else if (open) {
         const mm = line.match(MONEY_IN_TEXT)
@@ -178,8 +181,11 @@ function parseLines(lines: string[], today: string, strict = false): Parsed[] {
         line = `${open.desc} ${extra}\t${mm[0]}`.trim()
         date = open.date; open = null
       } else {
-        if (MONEY_IN_TEXT.test(line)) { carry = null; continue } // total ou saldo solto
-        if (!NOT_CONTINUATION.test(line) && hasLetters(line)) carry = carry ? mergeCols(carry, textCols(segs)) : textCols(segs)
+        if (MONEY_IN_TEXT.test(line)) { carry = null; carried = 0; continue } // total ou saldo solto
+        if (!NOT_CONTINUATION.test(line.replace(/\t/g, ' ')) && hasLetters(line) && carried >= 0) {
+          carried += 1
+          if (carried > 2) { carry = null; carried = -1 } else carry = carry ? mergeCols(carry, textCols(segs)) : textCols(segs)
+        }
         continue
       }
       if (!MONEY_IN_TEXT.test(line)) { flushCarry(); open = { date, desc: line.replace(/\t/g, ' ') }; continue }
@@ -324,9 +330,10 @@ export function tableInfo(rows: Cell[][], today: string): { bill: boolean; dueDa
 }
 
 // Fatura do Itaú cola cidade e país no fim do nome ("PADARIA E CONFEITARIABelo HorizontBRA"): tira para ficar legível.
-const CITIES = 'belo horizont|s[aã]o paulo|rio de janeir|curitiba|bras[ií]lia|contagem|nova lima|betim|osasco|barueri|porto alegre|salvador|recife|fortaleza|campinas|florian[oó]polis|goi[aâ]nia|uberl[aâ]ndia|juiz de fora|vit[oó]ria|campo grande|manaus|bel[eé]m|natal'
+const CITIES = 'belo horizon|s[aã]o paulo|rio de janeir|curitiba|bras[ií]lia|contagem|nova lima|betim|osasco|barueri|porto alegre|salvador|recife|fortaleza|campinas|florian[oó]polis|goi[aâ]nia|uberl[aâ]ndia|juiz de fora|vit[oó]ria|campo grande|manaus|bel[eé]m|natal'
 const stripCity = (s: string) => s.replace(new RegExp(`\\s*(${CITIES})[a-zà-ú]*\\s*(BRA)?\\s*(\\(\\d+\\/\\d+\\))?\\s*$`, 'i'), (_m, _c, _b, parcel) => (parcel ? ` ${parcel}` : '')).replace(/\s{2,}BRA$/, '').replace(/\s{2,}/g, ' ').trim()
-export const cleanMerchant = (s: string) => stripCity(s).replace(/\s*–\s*$/, '') || s
+const UF = /\s+–\s+(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)$/
+export const cleanMerchant = (s: string) => stripCity(s.replace(UF, '')).replace(/\s*–\s*$/, '') || s
 
 /** Banco do arquivo, pelo nome do arquivo e pelo texto (para já escolher o cartão ou a conta certa). */
 const BANK_HINTS: [string, RegExp][] = [
