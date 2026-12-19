@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RefreshCw } from 'lucide-react'
 import { useStore } from '../store'
 import { BankLogo, catColor, Donut, Empty, Money, PeriodNav, Seg } from '../ui'
-import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, project, rangeTotals, shiftMonth, todayISO, type Period } from '../rules'
+import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, project, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
 
 type ChartRange = '6m' | '12m' | 'ano' | 'prox'
 const CHART_RANGES: [ChartRange, string][] = [['6m', '6 meses'], ['12m', '12 meses'], ['ano', 'Ano'], ['prox', 'Próximos']]
@@ -42,7 +42,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
   const max = Math.max(1, ...months.flatMap((m) => [m.recDone + m.recOpen, m.desDone + m.desOpen]))
   const hasFuture = months.some((m) => m.month > current)
 
-  const pay = (id: string) => write('txs', (q) => q.update({ paid_date: today }).eq('id', id))
+  const pay = (id: string) => write('txs', (q) => q.update({ paid_date: today }).eq('id', id), [], (rows) => (rows as Tx[]).map((r) => (r.id === id ? { ...r, paid_date: today } : r)))
   const status = period.to < today ? 'Fechado' : period.from > today ? 'Previsão' : 'Realizado + previsto'
 
   return (

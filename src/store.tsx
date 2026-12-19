@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from './supabase'
 import type { Account, Category, Debt, Goal, InvEntry, Investment, Tx } from './rules'
 
@@ -10,12 +10,16 @@ const KEYS = Object.keys(TABLES) as Key[]
 
 type Table = ReturnType<typeof supabase.from>
 type Result = PromiseLike<{ error: { message: string } | null }>
+type Row = { id: string }
 
 interface Store {
   data: Data
   loading: boolean
-  /** Roda uma escrita na tabela e recarrega o que mudou. Devolve true se deu certo. */
-  write: (key: Key, build: (t: Table) => Result, alsoReload?: Key[]) => Promise<boolean>
+  /**
+   * Grava no banco e atualiza só o que mudou na tela (sem baixar a tabela de novo).
+   * `optimistic` muda a tela na hora, antes da resposta; se o banco recusar, volta ao que estava.
+   */
+  write: (key: Key, build: (t: Table) => Result, alsoReload?: Key[], optimistic?: (rows: Data[Key]) => Data[Key]) => Promise<boolean>
   notify: (msg: string) => void
   /** Busca tudo de novo no banco (ex.: lançou algo em outro aparelho). */
   refresh: () => Promise<void>
@@ -45,20 +49,34 @@ const DEFAULT_CATEGORIES: [Category['kind'], string, string][] = [
   ['receita', 'Atendimentos', '#5fbf93'], ['receita', 'Pró-labore', '#7cc7a6'], ['receita', 'Rendimentos', '#a8cf8e'], ['receita', 'Outras receitas', '#8fb8a3'],
 ]
 
-export function StoreProvider({ children }: { children: ReactNode }) {
-  const [data, setData] = useState<Data>(EMPTY)
-  const [loading, setLoading] = useState(true)
-  const [toast, setToast] = useState('')
+// Última cópia dos dados no aparelho: o app abre na hora e atualiza em segundo plano.
+const cacheKey = (userId: string) => `fin-cache-v1-${userId}`
+export const clearCache = () => { try { Object.keys(localStorage).filter((k) => k.startsWith('fin-cache')).forEach((k) => localStorage.removeItem(k)) } catch { /* sem armazenamento */ } }
+function readCache(userId: string): Data | null {
+  try { const raw = localStorage.getItem(cacheKey(userId)); return raw ? { ...EMPTY, ...JSON.parse(raw) } : null } catch { return null }
+}
+
+// O aviso tem estado próprio: aparecer e sumir não redesenha as telas.
+let showToast: (msg: string) => void = () => {}
+function Toast() {
+  const [msg, setMsg] = useState('')
+  const timer = useRef(0)
+  useEffect(() => {
+    showToast = (m) => { setMsg(m); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setMsg(''), 3000) }
+    return () => { showToast = () => {} }
+  }, [])
+  return msg ? <div className="toast" role="status">{msg}</div> : null
+}
+
+export function StoreProvider({ userId, children }: { userId: string; children: ReactNode }) {
+  const cached = useMemo(() => readCache(userId), [userId])
+  const [data, setData] = useState<Data>(cached ?? EMPTY)
+  const [loading, setLoading] = useState(!cached)
+  const [synced, setSynced] = useState(false)
   const [txDraft, setTxDraft] = useState<Partial<Tx> | null>(null)
   const [importing, setImporting] = useState(false)
-  const timer = useRef(0)
   const seeded = useRef(false)
-
-  const notify = useCallback((msg: string) => {
-    setToast(msg)
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setToast(''), 3500)
-  }, [])
+  const notify = useCallback((msg: string) => showToast(msg), [])
 
   const reload = useCallback(async (keys: Key[]) => {
     try {
@@ -73,27 +91,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (async () => {
       await reload(KEYS)
       setLoading(false)
+      setSynced(true)
     })()
   }, [reload])
 
-  // Primeira vez: cria categorias de partida (o usuário pode editar ou apagar).
+  // Guarda a cópia local um instante depois de cada mudança.
   useEffect(() => {
-    if (loading || seeded.current || data.categories.length) return
+    if (!synced) return
+    const t = window.setTimeout(() => { try { localStorage.setItem(cacheKey(userId), JSON.stringify(data)) } catch { /* cheio ou privado: segue sem cópia */ } }, 400)
+    return () => window.clearTimeout(t)
+  }, [data, synced, userId])
+
+  // Primeira vez: cria categorias de partida (o usuário pode editar ou apagar). Só depois de ler o banco, nunca pela cópia local.
+  useEffect(() => {
+    if (!synced || seeded.current || data.categories.length) return
     seeded.current = true
     supabase.from(TABLES.categories).insert(DEFAULT_CATEGORIES.map(([kind, name, color]) => ({ kind, name, color }))).then(() => reload(['categories']))
-  }, [loading, data.categories.length, reload])
+  }, [synced, data.categories.length, reload])
 
-  const write: Store['write'] = useCallback(async (key, build, alsoReload = []) => {
-    const { error } = await build(supabase.from(TABLES[key]))
-    if (error) { notify(`Não salvou: ${error.message}`); return false }
-    await reload([key, ...alsoReload])
+  const write: Store['write'] = useCallback(async (key, build, alsoReload = [], optimistic) => {
+    if (optimistic) setData((d) => ({ ...d, [key]: optimistic(d[key]) }))
+    const query = build(supabase.from(TABLES[key])) as Result & { method?: string; select?: () => PromiseLike<{ data: Row[] | null; error: { message: string } | null }> }
+    // shortcut: lê o método da consulta (campo interno do supabase-js); se um dia sumir, cai no recarregar a tabela.
+    const method = query.method
+    const { data: rows, error } = await (query.select ? query.select() : (query as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>))
+    if (error) {
+      notify(`Não salvou: ${error.message}`)
+      if (optimistic) reload([key])
+      return false
+    }
+    if (rows && (method === 'POST' || method === 'PATCH' || method === 'DELETE')) {
+      const byId = new Map(rows.map((r) => [r.id, r]))
+      setData((d) => {
+        const list = d[key] as Row[]
+        const next = method === 'POST' ? [...list.filter((r) => !byId.has(r.id)), ...rows]
+          : method === 'DELETE' ? list.filter((r) => !byId.has(r.id))
+          : list.map((r) => byId.get(r.id) ?? r)
+        return { ...d, [key]: next }
+      })
+    } else reload([key])
+    // Efeitos em outras tabelas (ex.: apagar categoria limpa a dos lançamentos) chegam em segundo plano.
+    if (alsoReload.length) reload(alsoReload)
     return true
   }, [notify, reload])
 
+  const refresh = useCallback(() => reload(KEYS), [reload])
+  const openTx = useCallback((d: Partial<Tx> = {}) => setTxDraft(d), [])
+  const closeTx = useCallback(() => setTxDraft(null), [])
+  const value = useMemo(() => ({ data, loading, write, notify, refresh, txDraft, openTx, closeTx, importing, setImporting }), [data, loading, write, notify, refresh, txDraft, openTx, closeTx, importing])
+
   return (
-    <Ctx.Provider value={{ data, loading, write, notify, refresh: () => reload(KEYS), txDraft, openTx: (d = {}) => setTxDraft(d), closeTx: () => setTxDraft(null), importing, setImporting }}>
+    <Ctx.Provider value={value}>
       {children}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      <Toast />
     </Ctx.Provider>
   )
 }

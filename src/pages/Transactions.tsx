@@ -25,7 +25,10 @@ export function Transactions() {
   const totals = rangeTotals(data.txs, period.from, period.to)
   const days = [...new Set(rows.map((t) => t.due_date))]
 
-  const toggle = (t: Tx) => write('txs', (x) => x.update({ paid_date: t.paid_date ? null : t.due_date <= today ? t.due_date : today }).eq('id', t.id))
+  const toggle = (t: Tx) => {
+    const paid_date = t.paid_date ? null : t.due_date <= today ? t.due_date : today
+    write('txs', (x) => x.update({ paid_date }).eq('id', t.id), [], (rows) => (rows as Tx[]).map((r) => (r.id === t.id ? { ...r, paid_date } : r)))
+  }
 
   return (
     <div className="page">

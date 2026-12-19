@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { ArrowLeftRight, ChevronRight, CreditCard, Home, Landmark, LogOut, Menu, Plus, Tags, Target, TrendingUp, Wallet } from 'lucide-react'
 import { supabase } from './supabase'
-import { StoreProvider, useStore } from './store'
+import { clearCache, StoreProvider, useStore } from './store'
 import { Seg } from './ui'
 import { TxSheet } from './TxSheet'
 import { ImportSheet } from './ImportSheet'
@@ -49,7 +49,7 @@ export function App() {
   if (session === undefined) return <div className="splash" />
   if (recovery) return <NewPassword onDone={() => setRecovery(false)} />
   if (!session) return <Login />
-  return <StoreProvider key={session.user.id}><Shell email={session.user.email ?? ''} /></StoreProvider>
+  return <StoreProvider key={session.user.id} userId={session.user.id}><Shell email={session.user.email ?? ''} /></StoreProvider>
 }
 
 function Shell({ email }: { email: string }) {
@@ -58,7 +58,7 @@ function Shell({ email }: { email: string }) {
   const [theme, setTheme] = useTheme()
   useEffect(() => { const on = () => setPage(pageFromHash()); addEventListener('hashchange', on); return () => removeEventListener('hashchange', on) }, [])
   const go = (p: string) => { location.hash = `#/${p}`; scrollTo(0, 0) }
-  const logout = () => confirm('Sair da conta neste aparelho?') && supabase.auth.signOut()
+  const logout = () => { if (confirm('Sair da conta neste aparelho?')) { clearCache(); supabase.auth.signOut() } }
   const tab = (id: string, label: string, Icon: typeof Home) => (
     <button key={id} className={page === id ? 'on' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}><Icon size={22} /><span>{label}</span></button>
   )
