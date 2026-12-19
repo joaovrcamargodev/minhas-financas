@@ -293,3 +293,7 @@ html { -webkit-text-size-adjust: 100%; }
 .bill-head svg { color: var(--muted); transition: transform .15s; } .bill-head .flip { transform: rotate(180deg); }
 @media (max-width: 860px) { .grid.wide-cards { grid-template-columns: 1fr; } }
 .card-mark { width: 28px; height: 28px; display: grid; place-items: center; color: var(--subtle); flex: none; }
+/* Fatura aberta: lista com altura limitada e rolagem própria, para a página não crescer sem fim. */
+.bill-items { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 6px; margin-right: -6px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+@media (max-width: 860px) { .bill-items { max-height: 45dvh; } }

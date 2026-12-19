@@ -71,7 +71,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                         </button>
                         {openBill === key && (
                           <>
-                            <ul className="list compact">
+                            <ul className="list compact bill-items">
                               {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{t.notes ?? ''}</small></div><span className="num">{brl(t.amount)}</span></li>)}
                             </ul>
                             <div className="actions"><button className="btn primary grow" onClick={() => setPaying({ card: c, due, items })}>Pagar fatura</button></div>
