@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useStore } from '../store'
-import { Empty, Field, Money, MoneyInput, Seg, Sheet } from '../ui'
+import { catColor, Empty, Field, Money, MoneyInput, Seg, Sheet } from '../ui'
 import { accountBalance, parseMoney, plain, type Account, type Category, type Kind } from '../rules'
 
 const TYPE_LABEL: Record<Account['type'], string> = { corrente: 'Conta corrente', poupanca: 'Poupança', carteira: 'Dinheiro', cartao: 'Cartão de crédito', outro: 'Outro' }
@@ -66,7 +66,7 @@ export function Categories() {
       <Seg value={kind} onChange={setKind} options={[['despesa', 'Despesas'], ['receita', 'Receitas']]} />
       <ul className="list card">
         {data.categories.filter((c) => c.kind === kind).map((c) => (
-          <li key={c.id} onClick={() => setForm(c)}><div><b><i className="dot" style={{ background: c.color }} />{c.name}</b></div><small>{data.txs.filter((t) => t.category_id === c.id).length} lançamentos</small></li>
+          <li key={c.id} onClick={() => setForm(c)}><div><b><i className="dot" style={{ background: catColor(c.color) }} />{c.name}</b></div><small>{data.txs.filter((t) => t.category_id === c.id).length} lançamentos</small></li>
         ))}
       </ul>
       {form && <CategoryForm category={form} onClose={() => setForm(null)} write={write} notify={notify} />}
@@ -86,7 +86,7 @@ function CategoryForm({ category, onClose, write, notify }: { category: Partial<
   return (
     <Sheet title={category.id ? 'Editar categoria' : `Nova categoria de ${category.kind}`} onClose={onClose}>
       <Field label="Nome"><input value={name} maxLength={60} autoFocus onChange={(e) => setName(e.target.value)} /></Field>
-      <div className="field"><span className="field-label">Cor</span><div className="swatches">{COLORS.map((c) => <button key={c} type="button" aria-label={`Cor ${c}`} className={c === color ? 'on' : ''} style={{ background: c }} onClick={() => setColor(c)} />)}</div></div>
+      <div className="field"><span className="field-label">Cor</span><div className="swatches">{COLORS.map((c) => <button key={c} type="button" aria-label={`Cor ${c}`} className={c === color ? 'on' : ''} style={{ background: catColor(c) }} onClick={() => setColor(c)} />)}</div></div>
       <div className="actions">
         {category.id && <button className="btn ghost danger" onClick={remove}>Apagar</button>}
         <button className="btn primary grow" onClick={save}>Salvar</button>

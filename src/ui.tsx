@@ -82,10 +82,10 @@ export function Donut({ parts }: { parts: { label: string; value: number; color:
   return (
     <div className="donut">
       <svg viewBox="0 0 100 100" role="img" aria-label="Despesas por categoria">
-        <circle cx="50" cy="50" r="42" fill="none" stroke="var(--surface-2)" strokeWidth="11" />
+        <circle cx="50" cy="50" r="42" fill="none" style={{ stroke: 'var(--field)' }} strokeWidth="11" />
         {parts.map((p) => {
           const len = (p.value / total) * C
-          const el = <circle key={p.label} cx="50" cy="50" r="42" fill="none" stroke={p.color} strokeWidth="11" strokeDasharray={`${Math.max(0, len - 1.2)} ${C}`} strokeDashoffset={-offset} transform="rotate(-90 50 50)" />
+          const el = <circle key={p.label} cx="50" cy="50" r="42" fill="none" style={{ stroke: p.color }} strokeWidth="11" strokeDasharray={`${Math.max(0, len - 1.2)} ${C}`} strokeDashoffset={-offset} transform="rotate(-90 50 50)" />
           offset += len
           return el
         })}
@@ -98,5 +98,8 @@ export function Donut({ parts }: { parts: { label: string; value: number; color:
     </div>
   )
 }
+
+/** Cor de categoria ajustada ao tema (no claro escurece para manter contraste). */
+export const catColor = (c?: string | null) => (c ? `color-mix(in srgb, ${c} var(--cat-mix), #000)` : 'var(--subtle)')
 
 export const pct = (n: number | null) => (n === null ? '-' : `${n >= 0 ? '+' : ''}${(n * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`)

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RefreshCw } from 'lucide-react'
 import { useStore } from '../store'
-import { Donut, Empty, Money, MonthNav } from '../ui'
+import { catColor, Donut, Empty, Money, MonthNav } from '../ui'
 import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthTotals, project, shiftMonth, todayISO } from '../rules'
 
 export function Dashboard({ go }: { go: (page: string) => void }) {
@@ -25,7 +25,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
 
   const byCategory = new Map<string, number>()
   data.txs.filter((x) => x.kind === 'despesa' && monthOf(x.due_date) === month).forEach((x) => byCategory.set(x.category_id ?? '', (byCategory.get(x.category_id ?? '') ?? 0) + x.amount))
-  const parts = [...byCategory].map(([id, value]) => { const c = data.categories.find((k) => k.id === id); return { label: c?.name ?? 'Sem categoria', value, color: c?.color ?? '#5b6b63' } }).sort((a, b) => b.value - a.value)
+  const parts = [...byCategory].map(([id, value]) => { const c = data.categories.find((k) => k.id === id); return { label: c?.name ?? 'Sem categoria', value, color: catColor(c?.color) } }).sort((a, b) => b.value - a.value)
 
   const invested = data.investments.filter((i) => !i.archived).reduce((s, i) => s + investmentStats(data.entries.filter((e) => e.investment_id === i.id)).value, 0)
   const pay = (id: string) => write('txs', (q) => q.update({ paid_date: today }).eq('id', id))

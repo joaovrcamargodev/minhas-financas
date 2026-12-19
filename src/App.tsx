@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { ArrowLeftRight, ChevronRight, CreditCard, Home, Landmark, LogOut, Menu, Plus, Tags, Target, TrendingUp, Wallet } from 'lucide-react'
 import { supabase } from './supabase'
 import { StoreProvider, useStore } from './store'
+import { Seg } from './ui'
 import { TxSheet } from './TxSheet'
 import { ImportSheet } from './ImportSheet'
 import { Dashboard } from './pages/Dashboard'
@@ -21,6 +22,20 @@ const NAV = [
   { id: 'contas', label: 'Contas', icon: Wallet },
   { id: 'categorias', label: 'Categorias', icon: Tags },
 ] as const
+type Theme = 'dark' | 'light'
+function useTheme(): [Theme, (t: Theme) => void] {
+  const [theme, setTheme] = useState<Theme>(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
+  const apply = (t: Theme) => {
+    if (t === 'light') document.documentElement.dataset.theme = 'light'
+    else delete document.documentElement.dataset.theme
+    document.querySelector<HTMLMetaElement>('meta[name=theme-color]')?.setAttribute('content', t === 'light' ? '#f2f4f3' : '#0f1312')
+    try { localStorage.setItem('theme', t) } catch { /* navegação privada: vale só nesta sessão */ }
+    setTheme(t)
+  }
+  return [theme, apply]
+}
+const THEMES: [Theme, string][] = [['dark', 'Escuro'], ['light', 'Claro']]
+
 const pageFromHash = () => { const p = location.hash.replace('#/', ''); return NAV.some((n) => n.id === p) || p === 'mais' ? p : 'inicio' }
 
 export function App() {
@@ -40,6 +55,7 @@ export function App() {
 function Shell({ email }: { email: string }) {
   const { loading, txDraft, openTx, importing } = useStore()
   const [page, setPage] = useState(pageFromHash)
+  const [theme, setTheme] = useTheme()
   useEffect(() => { const on = () => setPage(pageFromHash()); addEventListener('hashchange', on); return () => removeEventListener('hashchange', on) }, [])
   const go = (p: string) => { location.hash = `#/${p}`; scrollTo(0, 0) }
   const logout = () => confirm('Sair da conta neste aparelho?') && supabase.auth.signOut()
@@ -53,7 +69,10 @@ function Shell({ email }: { email: string }) {
         <div className="brand"><i /><b>Minhas Finanças</b></div>
         <button className="btn primary" onClick={() => openTx()}><Plus size={18} />Novo lançamento</button>
         <nav>{NAV.map((n) => tab(n.id, n.label, n.icon))}</nav>
-        <button className="logout" onClick={logout}><LogOut size={18} /><span>{email}</span></button>
+        <div className="sidebar-foot">
+          <Seg value={theme} onChange={setTheme} options={THEMES} />
+          <button className="logout" onClick={logout}><LogOut size={18} /><span>{email}</span></button>
+        </div>
       </aside>
 
       <main>
@@ -72,6 +91,7 @@ function Shell({ email }: { email: string }) {
               <ul className="list card">
                 {NAV.slice(2).filter((n) => n.id !== 'investimentos').map((n) => <li key={n.id} onClick={() => go(n.id)}><n.icon size={20} /><div><b>{n.label}</b></div><ChevronRight size={18} /></li>)}
               </ul>
+              <section className="card"><h3>Aparência</h3><Seg value={theme} onChange={setTheme} options={THEMES} /></section>
               <ul className="list card"><li onClick={logout}><LogOut size={20} /><div><b>Sair</b><small>{email}</small></div></li></ul>
             </div>
           )}

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, Search, Upload } from 'lucide-react'
 import { useStore } from '../store'
-import { Empty, Money, MonthNav, Seg } from '../ui'
+import { catColor, Empty, Money, MonthNav, Seg } from '../ui'
 import { brl, fromISO, monthOf, monthTotals, todayISO, type Tx } from '../rules'
 
 type Filter = 'todas' | 'receita' | 'despesa' | 'aberto'
@@ -48,7 +48,7 @@ export function Transactions() {
               <li key={t.id} className={t.paid_date ? '' : 'open'}>
                 <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>
                 <div onClick={() => openTx(t)}>
-                  <b><i className="dot" style={{ background: cat(t)?.color ?? '#5b6b63' }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
+                  <b><i className="dot" style={{ background: catColor(cat(t)?.color) }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
                   <small>{[cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
                 </div>
                 <Money value={t.kind === 'receita' ? t.amount : -t.amount} signed />
