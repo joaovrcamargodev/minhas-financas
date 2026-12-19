@@ -55,7 +55,7 @@ export function ImportSheet() {
   }
 
   // No arquivo da fatura as compras vêm positivas; no extrato, saída vem negativa. Em fatura o sinal inverte.
-  function build(src: { items: ImportItem[]; fromTable: boolean }, m: Mode) {
+  function build(src: { items: ImportItem[]; fromTable: boolean }, m: Mode, cardId = '', due = '') {
     setRows(src.items.map((i) => {
       const flipped: ImportItem = m === 'cartao' && src.fromTable ? { ...i, kind: i.kind === 'receita' ? 'despesa' : 'receita' } : i
       const item = { ...flipped, description: cleanMerchant(flipped.description) }
@@ -65,15 +65,18 @@ export function ImportSheet() {
       const cardPayment = m === 'cartao' ? item.kind === 'receita' && /pagamento|d[eé]b(ito)? aut/i.test(item.description) : item.kind === 'despesa' && /fatura/i.test(item.description)
       // Pagamento de fatura no extrato entra como transferência, a não ser que a fatura já tenha sido paga pelo app (mesmo valor, até 5 dias de diferença).
       const paidInApp = m === 'extrato' && cardPayment && data.txs.some((t) => t.kind === 'transferencia' && t.amount === item.amount && Math.abs(fromISO(t.due_date).getTime() - fromISO(item.date).getTime()) <= 5 * 86400000)
-      return { ...item, duplicate: duplicate || paidInApp, cardPayment, selected: !duplicate && !paidInApp && !(m === 'cartao' && cardPayment), category_id: guessCategory(item, data.txs) }
+      // Fatura: parcela já lançada para este cartão e vencimento (ex.: parcelas futuras criadas antes) não entra de novo.
+      const inBill = m === 'cartao' && !!cardId && data.txs.some((t) => t.account_id === cardId && t.kind === 'despesa' && t.amount === item.amount && t.due_date === due)
+      return { ...item, duplicate: duplicate || paidInApp || inBill, cardPayment, selected: !duplicate && !paidInApp && !inBill && !(m === 'cartao' && cardPayment), category_id: guessCategory(item, data.txs) }
     }))
   }
   function changeMode(m: Mode) {
     setMode(m)
     const account = data.accounts.find((a) => !a.archived && (m === 'cartao') === (a.type === 'cartao'))
     setAccountId(account?.id ?? '')
-    if (m === 'cartao') setBillDate(nextDue(account, today))
-    if (raw) build(raw, m)
+    const d = nextDue(account, today)
+    if (m === 'cartao') setBillDate(d)
+    if (raw) build(raw, m, account?.id, d)
   }
 
   async function onFiles(files: FileList | null) {
@@ -151,8 +154,9 @@ export function ImportSheet() {
     const isCard = (a: (typeof active)[number]) => (guess === 'cartao') === (a.type === 'cartao')
     const account = active.find((a) => a.bank === bank && isCard(a)) ?? active.find((a) => a.bank === bank) ?? active.find(isCard)
     setAccountId(account?.id ?? '')
-    if (guess === 'cartao') setBillDate(due ?? nextDue(account, today))
-    build(src, guess)
+    const billDue = due ?? nextDue(account, today)
+    if (guess === 'cartao') setBillDate(billDue)
+    build(src, guess, account?.id, billDue)
   }
 
   const patch = (index: number, p: Partial<Row>) => setRows((rs) => rs.map((r, i) => (i === index ? { ...r, ...p } : r)))

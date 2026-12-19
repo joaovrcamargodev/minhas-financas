@@ -12,7 +12,9 @@ export function Installments() {
   data.txs.filter((t) => t.series_id && t.modality === 'parcelada' && !t.debt_id).forEach((t) => groups.set(t.series_id!, [...(groups.get(t.series_id!) ?? []), t]))
   const series = [...groups.values()].map((items) => {
     const open = items.filter((t) => !t.paid_date).sort((a, b) => a.due_date.localeCompare(b.due_date))
-    return { items, open, first: items[0], remaining: open.reduce((s, t) => s + t.amount, 0) }
+    // Pagas = número da próxima parcela em aberto - 1 (a série pode começar no meio, quando lançada a partir de uma fatura).
+    const paid = open[0] ? open[0].installment_no - 1 : items[0].installment_total
+    return { items, open, first: open[0] ?? items[0], paid, remaining: open.reduce((s, t) => s + t.amount, 0) }
   }).sort((a, b) => b.remaining - a.remaining)
   const active = series.filter((s) => s.open.length)
   const months = Array.from({ length: 6 }, (_, i) => shiftMonth(monthOf(today), i)).map((m) => ({ m, v: active.flatMap((s) => s.open).filter((t) => monthOf(t.due_date) === m).reduce((s, t) => s + t.amount, 0) }))
@@ -28,11 +30,11 @@ export function Installments() {
         </section>
       )}
       <div className="grid">
-        {series.map(({ items, open, first, remaining }) => (
+        {series.map(({ items, open, first, paid, remaining }) => (
           <section key={first.series_id} className="card" onClick={() => openTx(open[0] ?? items[items.length - 1])}>
             <div className="card-top"><b>{first.description}</b><Money value={remaining} /></div>
-            <small>{data.accounts.find((a) => a.id === first.account_id)?.name ?? 'Sem conta'} · {items.length - open.length} de {first.installment_total} pagas{open[0] ? ` · próxima ${dayMonth(open[0].due_date)} (${brl(open[0].amount)})` : ' · quitada'}</small>
-            <Progress value={(items.length - open.length) / first.installment_total} />
+            <small>{data.accounts.find((a) => a.id === first.account_id)?.name ?? 'Sem conta'} · {paid} de {first.installment_total} pagas{open[0] ? ` · próxima ${dayMonth(open[0].due_date)} (${brl(open[0].amount)})` : ' · quitada'}</small>
+            <Progress value={paid / first.installment_total} />
           </section>
         ))}
       </div>
