@@ -5,10 +5,12 @@ export interface Account { id: string; name: string; bank: string | null; card_m
 export interface Category { id: string; kind: Kind; name: string; color: string }
 export interface Debt { id: string; name: string; creditor: string | null; total_amount: number; start_date: string; notes: string | null }
 export interface Tx {
-  id: string; kind: Kind; description: string; amount: number; due_date: string; paid_date: string | null
+  id: string; kind: Kind | 'transferencia'; description: string; amount: number; due_date: string; paid_date: string | null
   nature: 'recorrente' | 'variavel'; modality: 'unica' | 'parcelada' | 'recorrente'
   series_id: string | null; installment_no: number; installment_total: number
   source: string | null; notes: string | null; category_id: string | null; account_id: string | null; debt_id: string | null
+  /** Só em transferência: conta de destino (account_id é a origem). */
+  to_account_id: string | null
 }
 export interface Goal { id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }
 export interface Investment { id: string; name: string; type: string | null; institution: string | null; archived: boolean }
@@ -87,19 +89,23 @@ export function planSeries(i: SeriesInput): Planned[] {
 }
 
 // ---------- Saldos e previsão ----------
-const signed = (t: Tx) => (t.kind === 'receita' ? t.amount : -t.amount)
+const signed = (t: Tx) => (t.kind === 'receita' ? t.amount : t.kind === 'despesa' ? -t.amount : 0)
 
-/** Saldo de uma conta = saldo inicial + o que já entrou - o que já saiu. Cartão: só o que está em aberto (fatura). */
+/**
+ * Saldo de uma conta = saldo inicial + o que já entrou - o que já saiu, contando transferências.
+ * Cartão: só o que está em aberto (fatura); pagar a fatura é uma transferência da conta para o cartão.
+ */
 export function accountBalance(a: Account, txs: Tx[]): number {
-  const mine = txs.filter((t) => t.account_id === a.id)
-  if (a.type === 'cartao') return -sum(mine.filter((t) => !t.paid_date && t.kind === 'despesa').map((t) => t.amount))
-  return round2(a.initial_balance + sum(mine.filter((t) => t.paid_date).map(signed)))
+  if (a.type === 'cartao') return -sum(txs.filter((t) => t.account_id === a.id && !t.paid_date && t.kind === 'despesa').map((t) => t.amount))
+  const paid = txs.filter((t) => t.paid_date)
+  const moved = sum(paid.filter((t) => t.kind === 'transferencia').map((t) => (t.to_account_id === a.id ? t.amount : 0) - (t.account_id === a.id ? t.amount : 0)))
+  return round2(a.initial_balance + sum(paid.filter((t) => t.account_id === a.id).map(signed)) + moved)
 }
 
-/** Dinheiro disponível hoje: saldos iniciais (sem cartão) + tudo que já foi recebido - tudo que já foi pago. */
+/** Dinheiro disponível hoje: soma dos saldos das contas (sem cartão) + lançamentos pagos sem conta. Compra no cartão só pesa quando a fatura é paga. */
 export function balanceNow(accounts: Account[], txs: Tx[]): number {
-  const initial = sum(accounts.filter((a) => a.type !== 'cartao').map((a) => a.initial_balance))
-  return round2(initial + sum(txs.filter((t) => t.paid_date).map(signed)))
+  const loose = sum(txs.filter((t) => t.paid_date && !t.account_id).map(signed))
+  return round2(sum(accounts.filter((a) => a.type !== 'cartao').map((a) => accountBalance(a, txs))) + loose)
 }
 
 export interface Totals { recDone: number; recOpen: number; desDone: number; desOpen: number }

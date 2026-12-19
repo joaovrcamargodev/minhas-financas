@@ -107,3 +107,11 @@ begin
     execute format('create policy %I on public.%I for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)', t || '_owner', t);
   end loop;
 end $$;
+
+-- Depois da primeira versão: banco e cartão na conta; transferência entre contas (account_id = origem, to_account_id = destino).
+alter table public.fin_accounts add column bank text check (bank ~ '^[a-z0-9-]{1,20}$');
+alter table public.fin_accounts add column card_mode text check (card_mode in ('debito','credito','multi'));
+alter table public.fin_transactions drop constraint fin_transactions_kind_check;
+alter table public.fin_transactions add constraint fin_transactions_kind_check check (kind in ('receita','despesa','transferencia'));
+alter table public.fin_transactions add column to_account_id uuid references public.fin_accounts(id) on delete set null;
+create index fin_transactions_to_account on public.fin_transactions(to_account_id);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
 
-const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, ...p })
+const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, to_account_id: null, ...p })
 const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, card_mode: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
 const inv = (kind: InvEntry['kind'], amount: number, entry_date: string, i = 0): InvEntry => ({ id: String(i), investment_id: 'i', kind, amount, entry_date, created_at: `2026-01-01T00:00:0${i}Z` })
 
@@ -62,6 +62,20 @@ describe('saldos e previsão', () => {
     expect(s.remaining).toBe(750)
     expect(s.next?.due_date).toBe('2027-01-01')
   })
+})
+
+it('transferência muda o saldo das contas, não as receitas e despesas; pagar fatura tira da conta', () => {
+  const accounts = [acc({ id: 'a', initial_balance: 1000 }), acc({ id: 'b', initial_balance: 0 }), acc({ id: 'c', type: 'cartao' })]
+  const txs = [
+    tx({ kind: 'transferencia', amount: 300, paid_date: '2026-12-01', account_id: 'a', to_account_id: 'b' }),
+    tx({ amount: 200, paid_date: '2026-12-10', account_id: 'c' }), // compra no cartão, fatura já paga
+    tx({ kind: 'transferencia', amount: 200, paid_date: '2026-12-10', account_id: 'a', to_account_id: 'c' }),
+    tx({ kind: 'transferencia', amount: 50, paid_date: '2026-12-11', account_id: 'a', to_account_id: null }), // para conta fora do app
+  ]
+  expect(accountBalance(accounts[0], txs)).toBe(450)
+  expect(accountBalance(accounts[1], txs)).toBe(300)
+  expect(balanceNow(accounts, txs)).toBe(750)
+  expect(monthTotals(txs, '2026-12')).toMatchObject({ recDone: 0, desDone: 200 })
 })
 
 describe('investimentos', () => {

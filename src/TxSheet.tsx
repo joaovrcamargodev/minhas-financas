@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { Trash2, Upload } from 'lucide-react'
 import { useStore } from './store'
 import { Field, MoneyInput, Seg, Sheet } from './ui'
-import { brl, FREQ_LABEL, parseMoney, plain, planSeries, todayISO, type Frequency, type Kind, type Tx } from './rules'
+import { brl, FREQ_LABEL, parseMoney, plain, planSeries, todayISO, type Frequency, type Tx } from './rules'
 
 type Tipo = 'variavel' | 'recorrente' | 'parcelada'
+const KINDS: [Tx['kind'], string][] = [['despesa', 'Despesa'], ['receita', 'Receita'], ['transferencia', 'Transferência']]
+const tone = (k: Tx['kind']) => (k === 'despesa' ? 'neg' : k === 'receita' ? 'pos' : '')
+
 
 export function TxSheet({ draft }: { draft: Partial<Tx> }) {
   const { data, write, closeTx, notify, setImporting } = useStore()
@@ -12,7 +15,7 @@ export function TxSheet({ draft }: { draft: Partial<Tx> }) {
   const inSeries = editing && Boolean(draft.series_id)
   const today = todayISO()
 
-  const [kind, setKind] = useState<Kind>(draft.kind ?? 'despesa')
+  const [kind, setKind] = useState<Tx['kind']>(draft.kind ?? 'despesa')
   const [amount, setAmount] = useState(draft.amount ? plain(draft.amount) : '')
   const [description, setDescription] = useState(draft.description ?? '')
   const [date, setDate] = useState(draft.due_date ?? today)
@@ -73,9 +76,12 @@ export function TxSheet({ draft }: { draft: Partial<Tx> }) {
     if (ok) { notify('Lançamento apagado.'); closeTx() }
   }
 
+  if (kind === 'transferencia') return <TransferForm draft={draft} amount={amount} setAmount={setAmount} onKind={editing ? undefined : setKind} />
+
   return (
     <Sheet title={editing ? 'Editar lançamento' : 'Novo lançamento'} onClose={closeTx}>
-      <Seg value={kind} onChange={(k) => { setKind(k); setCategoryId('') }} options={[['despesa', 'Despesa'], ['receita', 'Receita']]} tone={(k) => (k === 'despesa' ? 'neg' : 'pos')} />
+      {!editing && <Seg value={kind} onChange={(k) => { setKind(k); setCategoryId('') }} options={KINDS} tone={tone} />}
+      {editing && <Seg value={kind} onChange={(k) => { setKind(k); setCategoryId('') }} options={KINDS.slice(0, 2)} tone={tone} />}
       <MoneyInput big autoFocus={!editing} value={amount} onChange={setAmount} />
       {!editing && !draft.debt_id && <button className="link" onClick={() => { closeTx(); setImporting(true) }}><Upload size={15} />Importar extrato, fatura ou print</button>}
 
@@ -120,6 +126,57 @@ export function TxSheet({ draft }: { draft: Partial<Tx> }) {
         </Field>
       )}
 
+      <div className="actions">
+        {editing && <button className="btn ghost danger" disabled={busy} onClick={remove}><Trash2 size={18} />Apagar</button>}
+        <button className="btn primary grow" disabled={busy} onClick={save}>{busy ? 'Salvando...' : 'Salvar'}</button>
+      </div>
+    </Sheet>
+  )
+}
+
+function TransferForm({ draft, amount, setAmount, onKind }: { draft: Partial<Tx>; amount: string; setAmount: (v: string) => void; onKind?: (k: Tx['kind']) => void }) {
+  const { data, write, closeTx, notify } = useStore()
+  const today = todayISO()
+  const editing = Boolean(draft.id)
+  const [from, setFrom] = useState(draft.account_id ?? '')
+  const [to, setTo] = useState(draft.to_account_id ?? '')
+  const [date, setDate] = useState(draft.due_date ?? today)
+  const [description, setDescription] = useState(draft.description ?? '')
+  const [busy, setBusy] = useState(false)
+  const accounts = data.accounts.filter((a) => !a.archived || a.id === from || a.id === to)
+  const name = (id: string) => data.accounts.find((a) => a.id === id)?.name
+  async function save() {
+    const value = parseMoney(amount)
+    if (value <= 0) return notify('Informe um valor maior que zero.')
+    if (!from && !to) return notify('Escolha a conta de origem ou a de destino.')
+    if (from === to) return notify('Origem e destino são a mesma conta.')
+    const row = {
+      kind: 'transferencia', amount: value, due_date: date, paid_date: date <= today ? date : null, account_id: from || null, to_account_id: to || null, category_id: null,
+      description: description.trim() || `Transferência ${name(from) ?? 'de fora'} → ${name(to) ?? 'fora'}`,
+    }
+    setBusy(true)
+    const ok = await write('txs', (t) => (editing ? t.update(row).eq('id', draft.id!) : t.insert(row)))
+    setBusy(false)
+    if (ok) { notify('Transferência salva.'); closeTx() }
+  }
+  async function remove() {
+    if (!confirm('Apagar esta transferência?')) return
+    if (await write('txs', (t) => t.delete().eq('id', draft.id!))) closeTx()
+  }
+  const options = (skip: string) => accounts.filter((a) => a.id !== skip).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)
+  return (
+    <Sheet title={editing ? 'Editar transferência' : 'Novo lançamento'} onClose={closeTx}>
+      {onKind && <Seg value={'transferencia' as Tx['kind']} onChange={onKind} options={KINDS} tone={tone} />}
+      <MoneyInput big autoFocus={!editing} value={amount} onChange={setAmount} />
+      <div className="row">
+        <Field label="Sai de"><select value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Fora do app</option>{options(to)}</select></Field>
+        <Field label="Vai para" hint="Para pagar fatura, escolha o cartão."><select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Fora do app</option>{options(from)}</select></Field>
+      </div>
+      <div className="row">
+        <Field label="Data"><input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></Field>
+        <Field label="Descrição (opcional)"><input value={description} maxLength={160} onChange={(e) => setDescription(e.target.value)} /></Field>
+      </div>
+      <p className="note">Transferência muda o saldo das contas, mas não entra em receitas nem despesas.</p>
       <div className="actions">
         {editing && <button className="btn ghost danger" disabled={busy} onClick={remove}><Trash2 size={18} />Apagar</button>}
         <button className="btn primary grow" disabled={busy} onClick={save}>{busy ? 'Salvando...' : 'Salvar'}</button>

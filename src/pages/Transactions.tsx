@@ -17,7 +17,7 @@ export function Transactions() {
   const acc = (t: Tx) => data.accounts.find((a) => a.id === t.account_id)
   const q = query.trim().toLowerCase()
   // Atrasados de antes do período aparecem quando o período inclui hoje.
-  const overdue = period.from <= today && today <= period.to ? data.txs.filter((t) => !t.paid_date && t.due_date < period.from) : []
+  const overdue = period.from <= today && today <= period.to ? data.txs.filter((t) => !t.paid_date && t.due_date < period.from && t.kind !== 'transferencia') : []
   const rows = [...overdue, ...data.txs.filter((t) => t.due_date >= period.from && t.due_date <= period.to)]
     .filter((t) => filter === 'todas' || (filter === 'aberto' ? !t.paid_date : t.kind === filter))
     .filter((t) => !q || [t.description, t.source, cat(t)?.name, acc(t)?.name].some((s) => s?.toLowerCase().includes(q)))
@@ -54,15 +54,15 @@ export function Transactions() {
                 <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>
                 <div onClick={() => openTx(t)}>
                   <b><i className="dot" style={{ background: catColor(cat(t)?.color) }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
-                  <small>{[cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
+                  <small>{t.kind === 'transferencia' ? `Transferência · ${acc(t)?.name ?? 'fora'} → ${data.accounts.find((x) => x.id === t.to_account_id)?.name ?? 'fora'}` : [cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
                 </div>
-                <Money value={t.kind === 'receita' ? t.amount : -t.amount} signed />
+                {t.kind === 'transferencia' ? <span className="num">{brl(t.amount)}</span> : <Money value={t.kind === 'receita' ? t.amount : -t.amount} signed />}
               </li>
             ))}
           </ul>
         </section>
       ))}
-      {rows.length > 0 && <p className="note center">{rows.length} lançamentos · {brl(rows.filter((t) => !t.paid_date).reduce((s, t) => s + t.amount, 0))} em aberto</p>}
+      {rows.length > 0 && <p className="note center">{rows.length} lançamentos · {brl(rows.filter((t) => !t.paid_date && t.kind !== 'transferencia').reduce((s, t) => s + t.amount, 0))} em aberto</p>}
     </div>
   )
 }

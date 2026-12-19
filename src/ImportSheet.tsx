@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { FileUp } from 'lucide-react'
 import { useStore } from './store'
 import { Field, Seg, Sheet } from './ui'
-import { brl, dayMonth, isoBR, todayISO, type Account } from './rules'
+import { brl, dayMonth, fromISO, isoBR, todayISO, type Account } from './rules'
 import { cleanMerchant, detectBank, guessCategory, isDuplicate, ofxToItems, parseCSV, pdfToItems, tableInfo, tableToItems, textToItems, type Cell, type ImportItem } from './importer'
 
 type Mode = 'extrato' | 'cartao'
@@ -63,7 +63,9 @@ export function ImportSheet() {
       // Na fatura, só o pagamento da fatura anterior fica de fora; estorno é crédito de verdade.
       // Fatura: o pagamento da fatura anterior fica de fora. Extrato: pagar a fatura é mandar dinheiro para o cartão; as compras do cartão já contam a despesa.
       const cardPayment = m === 'cartao' ? item.kind === 'receita' && /pagamento|d[eé]b(ito)? aut/i.test(item.description) : item.kind === 'despesa' && /fatura/i.test(item.description)
-      return { ...item, duplicate, cardPayment, selected: !duplicate && !cardPayment, category_id: guessCategory(item, data.txs) }
+      // Pagamento de fatura no extrato entra como transferência, a não ser que a fatura já tenha sido paga pelo app (mesmo valor, até 5 dias de diferença).
+      const paidInApp = m === 'extrato' && cardPayment && data.txs.some((t) => t.kind === 'transferencia' && t.amount === item.amount && Math.abs(fromISO(t.due_date).getTime() - fromISO(item.date).getTime()) <= 5 * 86400000)
+      return { ...item, duplicate: duplicate || paidInApp, cardPayment, selected: !duplicate && !paidInApp && !(m === 'cartao' && cardPayment), category_id: guessCategory(item, data.txs) }
     }))
   }
   function changeMode(m: Mode) {
@@ -155,6 +157,9 @@ export function ImportSheet() {
 
   const patch = (index: number, p: Partial<Row>) => setRows((rs) => rs.map((r, i) => (i === index ? { ...r, ...p } : r)))
   const chosen = rows.filter((r) => r.selected)
+  // Extrato: "pagamento de fatura" é transferência para o cartão do mesmo banco da conta (se ele existir).
+  const bankOf = data.accounts.find((a) => a.id === accountId)?.bank
+  const payCard = bankOf ? data.accounts.find((a) => a.type === 'cartao' && a.bank === bankOf && !a.archived) : undefined
   const net = chosen.reduce((s, r) => s + (r.kind === 'receita' ? r.amount : -r.amount), 0)
 
   async function save() {
@@ -162,6 +167,7 @@ export function ImportSheet() {
     const ok = await write('txs', (t) => t.insert(chosen.map((r) => ({
       kind: r.kind, description: r.description.trim() || 'Sem descrição', amount: r.amount, category_id: r.category_id || null, account_id: accountId || null,
       ...(mode === 'cartao' ? { due_date: billDate, paid_date: null, notes: `Compra em ${isoBR(r.date)}` } : { due_date: r.date, paid_date: r.date <= today ? r.date : null }),
+      ...(mode === 'extrato' && r.cardPayment && payCard ? { kind: 'transferencia', to_account_id: payCard.id, category_id: null } : {}),
     }))))
     setBusy(false)
     if (ok) { notify(`${chosen.length} lançamentos importados.`); close() }
@@ -196,7 +202,7 @@ export function ImportSheet() {
             </Field>
             {mode === 'cartao' && <Field label="Vencimento da fatura"><input type="date" value={billDate} onChange={(e) => e.target.value && setBillDate(e.target.value)} /></Field>}
           </div>
-          <p className="note">{mode === 'cartao' ? 'As compras entram em aberto, na data da fatura. Quando pagar a fatura, dê baixa nelas.' : 'Entram como já pagas e recebidas, na data de cada uma (as de data futura entram como previstas). Pagamento de fatura vem desmarcado: as compras do cartão já contam essa despesa.'}</p>
+          <p className="note">{mode === 'cartao' ? 'As compras entram em aberto, na data da fatura. Quando pagar a fatura, dê baixa nelas.' : 'Entram como já pagas e recebidas, na data de cada uma (as de data futura entram como previstas). Pagamento de fatura entra como transferência para o cartão, sem contar como despesa de novo.'}</p>
           {printedTotal !== null && mode === 'cartao' && (() => {
             const found = Math.round((rows.filter((r) => r.kind === 'despesa').reduce((s, r) => s + r.amount, 0) - rows.filter((r) => r.kind === 'receita' && !/pagamento/i.test(r.description)).reduce((s, r) => s + r.amount, 0)) * 100) / 100
             const ok = Math.abs(found - printedTotal) < 0.05
@@ -216,7 +222,7 @@ export function ImportSheet() {
                     <small>{dayMonth(r.date)}</small>
                     <select value={r.category_id} aria-label="Categoria" onChange={(e) => patch(i, { category_id: e.target.value })}><option value="">Sem categoria</option>{data.categories.filter((c) => c.kind === r.kind).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
                     {r.duplicate && <em className="tag">já lançado?</em>}
-                    {r.cardPayment && mode === 'extrato' && <em className="tag">pagamento de cartão</em>}
+                    {r.cardPayment && mode === 'extrato' && <em className="tag">{payCard ? `transferência → ${payCard.name}` : 'pagamento de cartão'}</em>}
                   </div>
                 </div>
                 <button className={`num ${r.kind === 'receita' ? 'pos' : 'neg'}`} title="Trocar entre entrada e saída" onClick={() => patch(i, { kind: r.kind === 'receita' ? 'despesa' : 'receita', category_id: '' })}>{r.kind === 'receita' ? '+' : '-'}{brl(r.amount)}</button>

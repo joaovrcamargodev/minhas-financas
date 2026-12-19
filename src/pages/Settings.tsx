@@ -18,10 +18,17 @@ export function Accounts() {
   const accounts = data.accounts.filter((a) => a.type !== 'cartao')
   const cards = data.accounts.filter((a) => a.type === 'cartao')
 
-  function payBill(items: Tx[], label: string) {
-    if (!confirm(`Marcar a ${label} como paga? Os ${items.length} lançamentos entram como pagos hoje.`)) return
+  const [payFrom, setPayFrom] = useState('')
+  // Conta que paga por padrão: a do mesmo banco do cartão; sem ela, a primeira conta.
+  const defaultPayer = (c: Account) => (accounts.find((a) => a.bank === c.bank && !a.archived) ?? accounts.find((a) => !a.archived))?.id ?? 'none'
+  async function payBill(card: Account, items: Tx[], label: string, fromId: string) {
+    const from = accounts.find((a) => a.id === fromId)
+    if (!confirm(`Marcar a ${label} como paga${from ? `, saindo de ${from.name}` : ''}?`)) return
     const ids = items.map((t) => t.id)
-    write('txs', (q) => q.update({ paid_date: today }).in('id', ids), [], (rows) => (rows as Tx[]).map((r) => (ids.includes(r.id) ? { ...r, paid_date: today } : r)))
+    const total = Math.round(items.reduce((s, t) => s + t.amount, 0) * 100) / 100
+    const ok = await write('txs', (q) => q.update({ paid_date: today }).in('id', ids), [], (rows) => (rows as Tx[]).map((r) => (ids.includes(r.id) ? { ...r, paid_date: today } : r)))
+    // O dinheiro sai da conta como transferência para o cartão: baixa o saldo sem contar a despesa duas vezes.
+    if (ok && from) await write('txs', (q) => q.insert({ kind: 'transferencia', description: `Pagamento da ${label} · ${card.name}`, amount: total, due_date: today, paid_date: today, account_id: from.id, to_account_id: card.id }))
   }
 
   return (
@@ -79,7 +86,13 @@ export function Accounts() {
                             <ul className="list compact">
                               {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{t.notes ?? ''}</small></div><span className="num">{brl(t.amount)}</span></li>)}
                             </ul>
-                            <div className="actions"><button className="btn primary grow" onClick={() => payBill(items, label)}>Marcar fatura como paga</button></div>
+                            <Field label="Pagar com">
+                              <select value={payFrom || defaultPayer(c)} onChange={(e) => setPayFrom(e.target.value)}>
+                                {accounts.filter((a) => !a.archived).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                <option value="none">Não descontar de nenhuma conta</option>
+                              </select>
+                            </Field>
+                            <div className="actions"><button className="btn primary grow" onClick={() => payBill(c, items, label, payFrom || defaultPayer(c))}>Marcar fatura como paga</button></div>
                           </>
                         )}
                       </div>

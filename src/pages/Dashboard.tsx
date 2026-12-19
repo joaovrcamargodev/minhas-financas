@@ -33,8 +33,8 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
   // Não responde: hoje e daqui pra frente.
   const balance = balanceNow(data.accounts, data.txs)
   const projection = project(data.accounts, data.txs, current, 7)
-  const overdue = data.txs.filter((x) => !x.paid_date && x.due_date < today)
-  const upcoming = data.txs.filter((x) => !x.paid_date && x.due_date >= today).sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 6)
+  const overdue = data.txs.filter((x) => !x.paid_date && x.due_date < today && x.kind !== 'transferencia')
+  const upcoming = data.txs.filter((x) => !x.paid_date && x.due_date >= today && x.kind !== 'transferencia').sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 6)
   const invested = data.investments.filter((i) => !i.archived).reduce((s, i) => s + investmentStats(data.entries.filter((e) => e.investment_id === i.id)).value, 0)
 
   // Gráfico: filtro próprio.
