@@ -1,0 +1,63 @@
+import { useState } from 'react'
+import { Check, Search } from 'lucide-react'
+import { useStore } from '../store'
+import { Empty, Money, MonthNav, Seg } from '../ui'
+import { brl, fromISO, monthOf, monthTotals, todayISO, type Tx } from '../rules'
+
+type Filter = 'todas' | 'receita' | 'despesa' | 'aberto'
+
+export function Transactions() {
+  const { data, write, openTx } = useStore()
+  const today = todayISO()
+  const [month, setMonth] = useState(monthOf(today))
+  const [filter, setFilter] = useState<Filter>('todas')
+  const [query, setQuery] = useState('')
+
+  const cat = (t: Tx) => data.categories.find((c) => c.id === t.category_id)
+  const acc = (t: Tx) => data.accounts.find((a) => a.id === t.account_id)
+  const q = query.trim().toLowerCase()
+  const overdue = month === monthOf(today) ? data.txs.filter((t) => !t.paid_date && t.due_date < `${month}-01`) : []
+  const rows = [...overdue, ...data.txs.filter((t) => monthOf(t.due_date) === month)]
+    .filter((t) => filter === 'todas' || (filter === 'aberto' ? !t.paid_date : t.kind === filter))
+    .filter((t) => !q || [t.description, t.source, cat(t)?.name, acc(t)?.name].some((s) => s?.toLowerCase().includes(q)))
+    .sort((a, b) => b.due_date.localeCompare(a.due_date) || a.description.localeCompare(b.description))
+  const totals = monthTotals(data.txs, month)
+  const days = [...new Set(rows.map((t) => t.due_date))]
+
+  const toggle = (t: Tx) => write('txs', (x) => x.update({ paid_date: t.paid_date ? null : t.due_date <= today ? t.due_date : today }).eq('id', t.id))
+
+  return (
+    <div className="page">
+      <header className="page-head"><h1>Lançamentos</h1><MonthNav month={month} onChange={setMonth} /></header>
+      <div className="summary">
+        <div><span className="label">Receitas</span><Money value={totals.recDone + totals.recOpen} className="pos" /></div>
+        <div><span className="label">Despesas</span><Money value={totals.desDone + totals.desOpen} className="neg" /></div>
+        <div><span className="label">Resultado</span><Money value={totals.recDone + totals.recOpen - totals.desDone - totals.desOpen} signed /></div>
+      </div>
+      <div className="toolbar">
+        <Seg value={filter} onChange={setFilter} options={[['todas', 'Todas'], ['receita', 'Receitas'], ['despesa', 'Despesas'], ['aberto', 'Em aberto']]} />
+        <div className="search"><Search size={16} /><input placeholder="Buscar" aria-label="Buscar lançamentos" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+      </div>
+
+      {!rows.length && <Empty title="Nenhum lançamento aqui" hint="Toque no + para lançar uma receita ou despesa." />}
+      {days.map((day) => (
+        <section key={day} className="day">
+          <h4>{fromISO(day).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}{day < today && rows.some((t) => t.due_date === day && !t.paid_date) ? <em className="tag neg">atrasado</em> : null}</h4>
+          <ul className="list card">
+            {rows.filter((t) => t.due_date === day).map((t) => (
+              <li key={t.id} className={t.paid_date ? '' : 'open'}>
+                <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>
+                <div onClick={() => openTx(t)}>
+                  <b><i className="dot" style={{ background: cat(t)?.color ?? '#5b6b63' }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
+                  <small>{[cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
+                </div>
+                <Money value={t.kind === 'receita' ? t.amount : -t.amount} signed />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {rows.length > 0 && <p className="note center">{rows.length} lançamentos · {brl(rows.filter((t) => !t.paid_date).reduce((s, t) => s + t.amount, 0))} em aberto</p>}
+    </div>
+  )
+}

@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, type Account, type InvEntry, type Tx } from './rules'
+
+const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, ...p })
+const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
+const inv = (kind: InvEntry['kind'], amount: number, entry_date: string, i = 0): InvEntry => ({ id: String(i), investment_id: 'i', kind, amount, entry_date, created_at: `2026-01-01T00:00:0${i}Z` })
+
+describe('dinheiro', () => {
+  it('lê o que o usuário digita', () => {
+    expect(parseMoney('100')).toBe(100)
+    expect(parseMoney('100,5')).toBe(100.5)
+    expect(parseMoney('R$ 1.234,56')).toBe(1234.56)
+    expect(parseMoney('1234.56')).toBe(1234.56)
+    expect(parseMoney('1.234')).toBe(1234)
+    expect(parseMoney('')).toBe(0)
+  })
+  it('parcelas somam o total exato', () => {
+    expect(splitInstallments(1, 3)).toEqual([0.33, 0.33, 0.34])
+    expect(splitInstallments(1000, 3).reduce((a, b) => a + b, 0)).toBeCloseTo(1000, 2)
+  })
+})
+
+describe('datas e séries', () => {
+  it('fim de mês não estoura', () => {
+    expect(addMonths('2026-01-31', 1)).toBe('2026-02-28')
+    expect(addMonths('2026-12-15', 1)).toBe('2027-01-15')
+  })
+  it('parcelada divide o total; recorrente repete o valor', () => {
+    const p = planSeries({ tipo: 'parcelada', value: 300, valueIsTotal: true, count: 3, first: '2026-12-10', frequency: 'mensal' })
+    expect(p.map((x) => [x.value, x.due])).toEqual([[100, '2026-12-10'], [100, '2027-01-10'], [100, '2027-02-10']])
+    const r = planSeries({ tipo: 'recorrente', value: 50, valueIsTotal: false, count: 3, first: '2026-12-01', frequency: 'semanal' })
+    expect(r.map((x) => x.due)).toEqual(['2026-12-01', '2026-12-08', '2026-12-15'])
+    expect(planSeries({ tipo: 'variavel', value: 9.999, valueIsTotal: false, count: 5, first: '2026-12-01', frequency: 'mensal' })).toHaveLength(1)
+  })
+})
+
+describe('saldos e previsão', () => {
+  const accounts = [acc({ id: 'a', initial_balance: 1000 }), acc({ id: 'c', type: 'cartao', initial_balance: 0 })]
+  const txs = [
+    tx({ kind: 'receita', amount: 500, paid_date: '2026-12-05', account_id: 'a' }),
+    tx({ amount: 200, paid_date: '2026-12-06', account_id: 'a' }),
+    tx({ amount: 300, due_date: '2026-11-20' }), // atrasada
+    tx({ amount: 150, due_date: '2026-12-28', account_id: 'c' }),
+    tx({ kind: 'receita', amount: 2000, due_date: '2027-01-05' }),
+  ]
+  it('saldo de hoje só conta o que foi pago/recebido', () => {
+    expect(balanceNow(accounts, txs)).toBe(1300)
+    expect(accountBalance(accounts[0], txs)).toBe(1300)
+    expect(accountBalance(accounts[1], txs)).toBe(-150)
+  })
+  it('totais do mês separam realizado e em aberto', () => {
+    expect(monthTotals(txs, '2026-12')).toEqual({ month: '2026-12', recDone: 500, recOpen: 0, desDone: 200, desOpen: 150 })
+  })
+  it('previsão aplica o que está em aberto, atrasados no primeiro mês', () => {
+    const p = project(accounts, txs, '2026-12', 2)
+    expect(p[0].balance).toBe(850) // 1300 - 300 - 150
+    expect(p[1].balance).toBe(2850)
+  })
+  it('dívida: restante = total - pago', () => {
+    const d = { id: 'd', name: 'x', creditor: null, total_amount: 1000, start_date: '2026-01-01', notes: null }
+    const s = debtStats(d, [tx({ debt_id: 'd', amount: 250, paid_date: '2026-12-01' }), tx({ debt_id: 'd', amount: 250, due_date: '2027-01-01' })])
+    expect(s.remaining).toBe(750)
+    expect(s.next?.due_date).toBe('2027-01-01')
+  })
+})
+
+describe('investimentos', () => {
+  it('atualização vira rendimento do período, descontando aportes e resgates', () => {
+    const s = investmentStats([
+      inv('aporte', 1000, '2026-01-01', 0),
+      inv('atualizacao', 1010, '2026-02-01', 1), // +10
+      inv('aporte', 500, '2026-02-10', 2),
+      inv('resgate', 100, '2026-02-15', 3),
+      inv('atualizacao', 1424.1, '2026-03-01', 4), // esperado 1410 -> +14,10
+    ])
+    expect(s.periods.map((p) => p.yield)).toEqual([10, 14.1])
+    expect(s.periods[0].pct).toBeCloseTo(0.01)
+    expect(s.value).toBe(1424.1)
+    expect(s.invested).toBe(1400)
+    expect(s.profit).toBe(24.1)
+  })
+  it('sem atualização, valor = aportes', () => {
+    expect(investmentStats([inv('aporte', 300, '2026-01-01')]).value).toBe(300)
+  })
+})
+
+it('meta: quanto guardar por mês', () => {
+  expect(goalMonthly({ id: 'g', name: 'x', target_amount: 1200, current_amount: 0, target_date: '2027-12-19' }, '2026-12-19')).toBe(100)
+  expect(goalMonthly({ id: 'g', name: 'x', target_amount: 1200, current_amount: 0, target_date: null }, '2026-12-19')).toBeNull()
+})
