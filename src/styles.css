@@ -320,3 +320,10 @@ html { -webkit-text-size-adjust: 100%; }
   .dots button.on::after { width: 18px; background: var(--accent); }
   .swipe-hint { display: block; margin: -4px 0 0; font-size: 13px; color: var(--muted); }
 }
+.item-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 2px; }
+.btn.sm { min-height: 34px; padding: 6px 10px; font-size: 14px; gap: 6px; }
+.row-actions { display: flex; gap: 2px; flex: none; }
+.icon-btn.danger { color: var(--neg); }
+.card-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px -8px -6px 0; }
+.actions .item-actions { margin-left: auto; }
+.btn.sm { white-space: nowrap; }

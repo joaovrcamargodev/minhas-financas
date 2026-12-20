@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useStore } from '../store'
-import { Empty, Field, Money, MoneyInput, Progress, Sheet } from '../ui'
+import { Empty, Field, Money, MoneyInput, Progress, RowActions, Sheet } from '../ui'
 import { addMonths, brl, dayMonth, debtStats, goalMonthly, isoBR, monthLabel, monthOf, parseMoney, plain, shiftMonth, splitInstallments, todayISO, type Debt, type Goal, type Tx } from '../rules'
 
 // ---------- Compras parceladas ----------
 export function Installments() {
-  const { data, openTx } = useStore()
+  const { data, openTx, write } = useStore()
   const today = todayISO()
   const groups = new Map<string, Tx[]>()
   data.txs.filter((t) => t.series_id && t.modality === 'parcelada' && !t.debt_id).forEach((t) => groups.set(t.series_id!, [...(groups.get(t.series_id!) ?? []), t]))
@@ -35,6 +35,10 @@ export function Installments() {
             <div className="card-top"><b>{first.description}</b><Money value={remaining} /></div>
             <small>{data.accounts.find((a) => a.id === first.account_id)?.name ?? 'Sem conta'} · {paid} de {first.installment_total} pagas{open[0] ? ` · próxima ${dayMonth(open[0].due_date)} (${brl(open[0].amount)})` : ' · quitada'}</small>
             <Progress value={paid / first.installment_total} />
+            <RowActions onEdit={() => openTx(open[0] ?? items[items.length - 1])} onDelete={() => {
+              if (!open.length) return void (confirm('Apagar esta compra e todas as parcelas?') && write('txs', (t) => t.delete().eq('series_id', first.series_id!)))
+              if (confirm(`Apagar as ${open.length} parcelas em aberto desta compra? As já pagas continuam nos lançamentos.`)) write('txs', (t) => t.delete().eq('series_id', first.series_id!).is('paid_date', null))
+            }} />
           </section>
         ))}
       </div>
@@ -60,7 +64,8 @@ export function Debts() {
               <div className="card-top" onClick={() => setForm(d)}><b>{d.name}</b><Money value={s.remaining} /></div>
               <small>{d.creditor ? `${d.creditor} · ` : ''}{brl(s.paid)} pagos de {brl(d.total_amount)}{s.next ? ` · próxima ${dayMonth(s.next.due_date)} (${brl(s.next.amount)})` : ''}</small>
               <Progress value={s.pct} />
-              <div className="actions"><button className="btn ghost" onClick={() => (s.next ? openTx(s.next) : openTx({ kind: 'despesa', description: d.name, debt_id: d.id, source: d.creditor }))}>{s.next ? 'Ver próxima parcela' : 'Registrar pagamento'}</button></div>
+              <div className="actions"><button className="btn ghost sm" onClick={() => (s.next ? openTx(s.next) : openTx({ kind: 'despesa', description: d.name, debt_id: d.id, source: d.creditor }))}>{s.next ? 'Ver próxima parcela' : 'Registrar pagamento'}</button>
+              <RowActions onEdit={() => setForm(d)} onDelete={() => confirm('Apagar a dívida? Os lançamentos ligados a ela continuam nos Lançamentos.') && write('debts', (t) => t.delete().eq('id', d.id), ['txs'])} /></div>
             </section>
           )
         })}
@@ -133,6 +138,7 @@ export function Goals() {
               <small>{brl(g.current_amount)} de {brl(g.target_amount)}{g.target_date ? ` · até ${isoBR(g.target_date)}` : ''}</small>
               <Progress value={g.current_amount / g.target_amount} />
               <small>{done ? 'Meta batida.' : monthly ? `Guardando ${brl(monthly)} por mês você chega lá.` : `Faltam ${brl(g.target_amount - g.current_amount)}.`}</small>
+              <RowActions onEdit={() => setForm(g)} onDelete={() => confirm('Apagar esta meta?') && write('goals', (t) => t.delete().eq('id', g.id))} />
             </section>
           )
         })}

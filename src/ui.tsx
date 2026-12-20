@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Pencil, Trash2, X } from 'lucide-react'
 import { brl, monthEnd, monthOf, periodLabel, preset, PRESETS, shiftPeriod, todayISO, type Period } from './rules'
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -168,3 +168,19 @@ export function Donut({ parts }: { parts: { label: string; value: number; color:
 export const catColor = (c?: string | null) => (c ? `color-mix(in srgb, ${c} var(--cat-mix), #000)` : 'var(--subtle)')
 
 export const pct = (n: number | null) => (n === null ? '-' : `${n >= 0 ? '+' : ''}${(n * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`)
+
+/** Editar e apagar sempre à vista no item (antes só dava para editar tocando no nome). */
+export function RowActions({ onEdit, onDelete, compact }: { onEdit: () => void; onDelete: () => void; compact?: boolean }) {
+  const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
+  return compact ? (
+    <span className="row-actions">
+      <button className="icon-btn" aria-label="Editar" onClick={stop(onEdit)}><Pencil size={16} /></button>
+      <button className="icon-btn danger" aria-label="Apagar" onClick={stop(onDelete)}><Trash2 size={16} /></button>
+    </span>
+  ) : (
+    <div className="item-actions">
+      <button className="btn ghost sm" onClick={stop(onEdit)}><Pencil size={15} />Editar</button>
+      <button className="btn ghost sm danger" onClick={stop(onDelete)}><Trash2 size={15} />Apagar</button>
+    </div>
+  )
+}

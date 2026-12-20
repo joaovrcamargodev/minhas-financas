@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, Plus, Upload } from 'lucide-react'
 import { useStore } from '../store'
-import { BankLogo, BANKS, catColor, Empty, Field, Money, MoneyInput, Seg, Sheet } from '../ui'
+import { BankLogo, BANKS, catColor, Empty, Field, Money, MoneyInput, RowActions, Seg, Sheet } from '../ui'
 import { accountBalance, addMonths, brl, isoBR, parseMoney, plain, todayISO, type Account, type Category, type Kind, type Tx } from '../rules'
 
 const TYPE_LABEL: Record<Account['type'], string> = { corrente: 'Conta corrente', poupanca: 'Poupança', carteira: 'Dinheiro', cartao: 'Cartão de crédito', outro: 'Outro' }
@@ -27,6 +27,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
     if (i > 0 && hint) { setHint(false); localStorage.setItem('cards-swiped', '1') }
   }
   const goSlide = (i: number) => { const el = document.querySelector<HTMLElement>('.wide-cards'); const c = el?.children[i] as HTMLElement | undefined; if (el && c) el.scrollTo({ left: c.offsetLeft - el.offsetLeft, behavior: 'smooth' }) }
+  const removeAccount = (a: Account) => confirm(`Apagar ${a.type === 'cartao' ? 'o cartão' : 'a conta'} ${a.name}? Os lançamentos ficam sem conta.`) && write('accounts', (t) => t.delete().eq('id', a.id), ['txs'])
   const [paying, setPaying] = useState<{ card: Account; due: string; items: Tx[] } | null>(null)
 
   return (
@@ -46,6 +47,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                 <BankLogo bank={a.bank} name={a.name} size={36} />
                 <div><b>{a.name}</b><small>{TYPE_LABEL[a.type]}{a.card_mode ? ` · ${CARD_LABEL[a.card_mode]}` : ''}{a.archived ? ' · arquivada' : ''}</small></div>
                 <Money value={accountBalance(a, data.txs)} className={accountBalance(a, data.txs) < 0 ? 'neg' : ''} />
+                <RowActions compact onEdit={() => setForm(a)} onDelete={() => removeAccount(a)} />
               </li>
             ))}
           </ul>
@@ -66,7 +68,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                     <b className="with-logo"><BankLogo bank={c.bank} name={c.name} size={32} />{c.name}</b>
                     <Money value={-open.reduce((s, t) => s + t.amount, 0)} className={open.length ? 'neg' : ''} />
                   </div>
-                  <small>{c.due_day ? `Vence todo dia ${c.due_day}` : 'Sem dia de vencimento'}{c.archived ? ' · arquivado' : ''}</small>
+                  <div className="card-sub"><small>{c.due_day ? `Vence todo dia ${c.due_day}` : 'Sem dia de vencimento'}{c.archived ? ' · arquivado' : ''}</small><RowActions compact onEdit={() => setForm(c)} onDelete={() => removeAccount(c)} /></div>
                   {!bills.length && <p className="note">Nenhuma fatura em aberto.</p>}
                   {bills.length > 0 && <div className="bills">
                   {bills.map((due, i) => {
@@ -214,7 +216,8 @@ export function Categories() {
       <Seg value={kind} onChange={setKind} options={[['despesa', 'Despesas'], ['receita', 'Receitas']]} />
       <ul className="list card">
         {data.categories.filter((c) => c.kind === kind).map((c) => (
-          <li key={c.id} onClick={() => setForm(c)}><div><b><i className="dot" style={{ background: catColor(c.color) }} />{c.name}</b></div><small>{data.txs.filter((t) => t.category_id === c.id).length} lançamentos</small></li>
+          <li key={c.id} onClick={() => setForm(c)}><div><b><i className="dot" style={{ background: catColor(c.color) }} />{c.name}</b></div><small>{data.txs.filter((t) => t.category_id === c.id).length} lançamentos</small>
+            <RowActions compact onEdit={() => setForm(c)} onDelete={() => confirm('Apagar a categoria? Os lançamentos dela ficam sem categoria.') && write('categories', (t) => t.delete().eq('id', c.id), ['txs'])} /></li>
         ))}
       </ul>
       {form && <CategoryForm category={form} onClose={() => setForm(null)} write={write} notify={notify} />}

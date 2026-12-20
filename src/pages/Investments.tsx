@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { useStore } from '../store'
-import { Empty, Field, Money, MoneyInput, pct, Seg, Sheet } from '../ui'
+import { Empty, Field, Money, MoneyInput, pct, RowActions, Seg, Sheet } from '../ui'
 import { brl, investmentStats, isoBR, parseMoney, todayISO, type InvEntry, type Investment } from '../rules'
 
 const KIND_LABEL: Record<InvEntry['kind'], string> = { aporte: 'Aporte', resgate: 'Resgate', atualizacao: 'Atualização de valor' }
 
 export function Investments() {
-  const { data } = useStore()
+  const { data, write } = useStore()
   const [open, setOpen] = useState<Partial<Investment> | null>(null)
   const list = data.investments.filter((i) => !i.archived).map((i) => ({ i, s: investmentStats(data.entries.filter((e) => e.investment_id === i.id)) }))
   const value = list.reduce((s, x) => s + x.s.value, 0)
@@ -33,6 +33,7 @@ export function Investments() {
             <small>{[i.type, i.institution].filter(Boolean).join(' · ') || 'Investimento'}</small>
             <div className="card-top"><small>Rendimento</small><span><Money value={s.profit} signed /> <small>{pct(s.profitPct)}</small></span></div>
             <small>{s.lastUpdate ? `Atualizado em ${isoBR(s.lastUpdate)}` : 'Ainda sem atualização de valor'}</small>
+            <RowActions onEdit={() => setOpen(i)} onDelete={() => confirm('Apagar este investimento e todo o histórico dele?') && write('investments', (t) => t.delete().eq('id', i.id), ['entries'])} />
           </section>
         ))}
       </div>
