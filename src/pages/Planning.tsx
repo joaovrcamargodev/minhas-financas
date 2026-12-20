@@ -32,13 +32,12 @@ export function Installments() {
       <div className="grid">
         {series.map(({ items, open, first, paid, remaining }) => (
           <section key={first.series_id} className="card" onClick={() => openTx(open[0] ?? items[items.length - 1])}>
-            <div className="card-top"><b>{first.description}</b><Money value={remaining} /></div>
-            <small>{data.accounts.find((a) => a.id === first.account_id)?.name ?? 'Sem conta'} · {paid} de {first.installment_total} pagas{open[0] ? ` · próxima ${dayMonth(open[0].due_date)} (${brl(open[0].amount)})` : ' · quitada'}</small>
-            <Progress value={paid / first.installment_total} />
-            <RowActions onEdit={() => openTx(open[0] ?? items[items.length - 1])} onDelete={() => {
+            <div className="card-top"><b>{first.description}</b><span className="top-end"><Money value={remaining} /><RowActions onEdit={() => openTx(open[0] ?? items[items.length - 1])} onDelete={() => {
               if (!open.length) return void (confirm('Apagar esta compra e todas as parcelas?') && write('txs', (t) => t.delete().eq('series_id', first.series_id!)))
               if (confirm(`Apagar as ${open.length} parcelas em aberto desta compra? As já pagas continuam nos lançamentos.`)) write('txs', (t) => t.delete().eq('series_id', first.series_id!).is('paid_date', null))
-            }} />
+            }} /></span></div>
+            <small>{data.accounts.find((a) => a.id === first.account_id)?.name ?? 'Sem conta'} · {paid} de {first.installment_total} pagas{open[0] ? ` · próxima ${dayMonth(open[0].due_date)} (${brl(open[0].amount)})` : ' · quitada'}</small>
+            <Progress value={paid / first.installment_total} />
           </section>
         ))}
       </div>
@@ -61,11 +60,10 @@ export function Debts() {
           const s = debtStats(d, data.txs)
           return (
             <section key={d.id} className="card">
-              <div className="card-top" onClick={() => setForm(d)}><b>{d.name}</b><Money value={s.remaining} /></div>
+              <div className="card-top" onClick={() => setForm(d)}><b>{d.name}</b><span className="top-end"><Money value={s.remaining} /><RowActions onEdit={() => setForm(d)} onDelete={() => confirm('Apagar a dívida? Os lançamentos ligados a ela continuam nos Lançamentos.') && write('debts', (t) => t.delete().eq('id', d.id), ['txs'])} /></span></div>
               <small>{d.creditor ? `${d.creditor} · ` : ''}{brl(s.paid)} pagos de {brl(d.total_amount)}{s.next ? ` · próxima ${dayMonth(s.next.due_date)} (${brl(s.next.amount)})` : ''}</small>
               <Progress value={s.pct} />
-              <div className="actions"><button className="btn ghost sm" onClick={() => (s.next ? openTx(s.next) : openTx({ kind: 'despesa', description: d.name, debt_id: d.id, source: d.creditor }))}>{s.next ? 'Ver próxima parcela' : 'Registrar pagamento'}</button>
-              <RowActions onEdit={() => setForm(d)} onDelete={() => confirm('Apagar a dívida? Os lançamentos ligados a ela continuam nos Lançamentos.') && write('debts', (t) => t.delete().eq('id', d.id), ['txs'])} /></div>
+              <div className="actions"><button className="btn ghost" onClick={() => (s.next ? openTx(s.next) : openTx({ kind: 'despesa', description: d.name, debt_id: d.id, source: d.creditor }))}>{s.next ? 'Ver próxima parcela' : 'Registrar pagamento'}</button></div>
             </section>
           )
         })}
@@ -134,11 +132,10 @@ export function Goals() {
           const done = g.current_amount >= g.target_amount
           return (
             <section key={g.id} className="card" onClick={() => setForm(g)}>
-              <div className="card-top"><b>{g.name}</b><span className="num">{Math.floor((g.current_amount / g.target_amount) * 100)}%</span></div>
+              <div className="card-top"><b>{g.name}</b><span className="top-end"><span className="num">{Math.floor((g.current_amount / g.target_amount) * 100)}%</span><RowActions onEdit={() => setForm(g)} onDelete={() => confirm('Apagar esta meta?') && write('goals', (t) => t.delete().eq('id', g.id))} /></span></div>
               <small>{brl(g.current_amount)} de {brl(g.target_amount)}{g.target_date ? ` · até ${isoBR(g.target_date)}` : ''}</small>
               <Progress value={g.current_amount / g.target_amount} />
               <small>{done ? 'Meta batida.' : monthly ? `Guardando ${brl(monthly)} por mês você chega lá.` : `Faltam ${brl(g.target_amount - g.current_amount)}.`}</small>
-              <RowActions onEdit={() => setForm(g)} onDelete={() => confirm('Apagar esta meta?') && write('goals', (t) => t.delete().eq('id', g.id))} />
             </section>
           )
         })}

@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Pencil, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight, MoreVertical, Pencil, Trash2, X } from 'lucide-react'
 import { brl, monthEnd, monthOf, periodLabel, preset, PRESETS, shiftPeriod, todayISO, type Period } from './rules'
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -169,18 +169,25 @@ export const catColor = (c?: string | null) => (c ? `color-mix(in srgb, ${c} var
 
 export const pct = (n: number | null) => (n === null ? '-' : `${n >= 0 ? '+' : ''}${(n * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`)
 
-/** Editar e apagar sempre à vista no item (antes só dava para editar tocando no nome). */
-export function RowActions({ onEdit, onDelete, compact }: { onEdit: () => void; onDelete: () => void; compact?: boolean }) {
-  const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
-  return compact ? (
-    <span className="row-actions">
-      <button className="icon-btn" aria-label="Editar" onClick={stop(onEdit)}><Pencil size={16} /></button>
-      <button className="icon-btn danger" aria-label="Apagar" onClick={stop(onDelete)}><Trash2 size={16} /></button>
+/** Menu de três pontinhos com Editar e Apagar em cada item. */
+export function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    // Captura: fecha mesmo quando o toque cai em outro item que para a propagação (outro menu, um card clicável).
+    document.addEventListener('click', close, true)
+    return () => document.removeEventListener('click', close, true)
+  }, [open])
+  const pick = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); setOpen(false); fn() }
+  return (
+    <span className="row-menu" ref={box} onClick={(e) => e.stopPropagation()}>
+      <button className="icon-btn" aria-label="Opções" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><MoreVertical size={18} /></button>
+      {open && <span className="menu" role="menu">
+        <button role="menuitem" onClick={pick(onEdit)}><Pencil size={16} />Editar</button>
+        <button role="menuitem" className="danger" onClick={pick(onDelete)}><Trash2 size={16} />Apagar</button>
+      </span>}
     </span>
-  ) : (
-    <div className="item-actions">
-      <button className="btn ghost sm" onClick={stop(onEdit)}><Pencil size={15} />Editar</button>
-      <button className="btn ghost sm danger" onClick={stop(onDelete)}><Trash2 size={15} />Apagar</button>
-    </div>
   )
 }

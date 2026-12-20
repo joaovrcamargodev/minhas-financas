@@ -29,11 +29,10 @@ export function Investments() {
       <div className="grid">
         {list.map(({ i, s }) => (
           <section key={i.id} className="card" onClick={() => setOpen(i)}>
-            <div className="card-top"><b>{i.name}</b><Money value={s.value} /></div>
+            <div className="card-top"><b>{i.name}</b><span className="top-end"><Money value={s.value} /><RowActions onEdit={() => setOpen(i)} onDelete={() => confirm('Apagar este investimento e todo o histórico dele?') && write('investments', (t) => t.delete().eq('id', i.id), ['entries'])} /></span></div>
             <small>{[i.type, i.institution].filter(Boolean).join(' · ') || 'Investimento'}</small>
             <div className="card-top"><small>Rendimento</small><span><Money value={s.profit} signed /> <small>{pct(s.profitPct)}</small></span></div>
             <small>{s.lastUpdate ? `Atualizado em ${isoBR(s.lastUpdate)}` : 'Ainda sem atualização de valor'}</small>
-            <RowActions onEdit={() => setOpen(i)} onDelete={() => confirm('Apagar este investimento e todo o histórico dele?') && write('investments', (t) => t.delete().eq('id', i.id), ['entries'])} />
           </section>
         ))}
       </div>
