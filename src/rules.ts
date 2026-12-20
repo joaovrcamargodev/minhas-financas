@@ -13,9 +13,14 @@ export interface Tx {
   to_account_id: string | null
   /** Resto de fatura paga em parte: dívida em aberto no cartão que não conta de novo como despesa. */
   carryover?: boolean
+  /** Aporte/resgate de investimento que gerou esta transferência. */
+  entry_id?: string | null
 }
 export interface Goal { id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }
-export interface Investment { id: string; name: string; type: string | null; institution: string | null; archived: boolean }
+export interface Investment {
+  id: string; name: string; type: string | null; institution: string | null; archived: boolean
+  bank?: string | null; goal_id?: string | null; yield_type?: 'fixo' | 'variavel' | null; rate?: string | null; maturity_date?: string | null
+}
 export interface InvEntry { id: string; investment_id: string; kind: 'aporte' | 'resgate' | 'atualizacao'; amount: number; entry_date: string; created_at: string }
 
 export const round2 = (n: number) => Math.round(n * 100) / 100
@@ -237,9 +242,20 @@ export function investmentStats(entries: InvEntry[]) {
 }
 
 /** Quanto guardar por mês para bater a meta na data. */
-export function goalMonthly(g: Goal, today: string): number | null {
-  if (!g.target_date || g.current_amount >= g.target_amount) return null
+/** Tirar este lançamento deixaria o investimento negativo? (ex.: desfazer um aporte que já foi parcialmente resgatado) */
+export function breaksInvestment(entryId: string, entries: InvEntry[]): boolean {
+  const e = entries.find((x) => x.id === entryId)
+  return !!e && e.kind === 'aporte' && investmentStats(entries.filter((x) => x.investment_id === e.investment_id && x.id !== entryId)).value < -0.005
+}
+
+/** Guardado na meta = o que foi guardado fora do app (current_amount) + valor atual dos investimentos ligados a ela. */
+export function goalSaved(g: Goal, investments: Investment[], entries: InvEntry[]): number {
+  return round2(g.current_amount + sum(investments.filter((i) => i.goal_id === g.id).map((i) => investmentStats(entries.filter((e) => e.investment_id === i.id)).value)))
+}
+
+export function goalMonthly(g: Goal, today: string, saved = g.current_amount): number | null {
+  if (!g.target_date || saved >= g.target_amount) return null
   const a = fromISO(today), b = fromISO(g.target_date)
   const months = Math.max(1, (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth())
-  return round2((g.target_amount - g.current_amount) / months)
+  return round2((g.target_amount - saved) / months)
 }

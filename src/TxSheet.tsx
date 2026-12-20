@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Trash2, Upload } from 'lucide-react'
 import { useStore } from './store'
 import { Field, MoneyInput, Seg, Sheet } from './ui'
-import { brl, FREQ_LABEL, parseMoney, plain, planSeries, todayISO, type Frequency, type Tx } from './rules'
+import { breaksInvestment, brl, FREQ_LABEL, isoBR, parseMoney, plain, planSeries, todayISO, type Frequency, type Tx } from './rules'
 
 type Tipo = 'variavel' | 'recorrente' | 'parcelada'
 const KINDS: [Tx['kind'], string][] = [['despesa', 'Despesa'], ['receita', 'Receita'], ['transferencia', 'Transferência']]
@@ -76,6 +76,15 @@ export function TxSheet({ draft }: { draft: Partial<Tx> }) {
     if (ok) { notify('Lançamento apagado.'); closeTx() }
   }
 
+  // Aporte/resgate: a transferência nasce do investimento. Editar aqui deixaria os dois diferentes; só dá para desfazer.
+  if (draft.entry_id) return (
+    <Sheet title="Movimentação de investimento" onClose={closeTx}>
+      <p><b>{draft.description}</b></p>
+      <p className="note">{brl(draft.amount ?? 0)} em {isoBR(draft.due_date ?? '')} · {data.accounts.find((a) => a.id === (draft.account_id ?? draft.to_account_id))?.name ?? 'sem conta'}</p>
+      <p className="note">Para mudar o valor ou a conta, apague e lance de novo pela meta ou em Investimentos.</p>
+      <div className="actions"><button className="btn ghost danger grow" disabled={busy} onClick={async () => { if (breaksInvestment(draft.entry_id!, data.entries)) return notify('Esse dinheiro já foi retirado em parte. Desfaça antes o resgate.'); if (confirm('Desfazer este aporte/resgate? Some do investimento e o saldo da conta volta.') && (await write('entries', (t) => t.delete().eq('id', draft.entry_id!), ['txs']))) closeTx() }}><Trash2 size={18} />Desfazer</button></div>
+    </Sheet>
+  )
   if (kind === 'transferencia') return <TransferForm draft={draft} amount={amount} setAmount={setAmount} onKind={editing ? undefined : setKind} />
 
   return (

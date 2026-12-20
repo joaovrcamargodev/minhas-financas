@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, debtStats, goalMonthly, openEntries, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
+import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, breaksInvestment, debtStats, goalMonthly, goalSaved, openEntries, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
 
 const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, to_account_id: null, ...p })
 const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, card_mode: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
@@ -108,6 +108,15 @@ describe('investimentos', () => {
 it('meta: quanto guardar por mês', () => {
   expect(goalMonthly({ id: 'g', name: 'x', target_amount: 1200, current_amount: 0, target_date: '2027-12-19' }, '2026-12-19')).toBe(100)
   expect(goalMonthly({ id: 'g', name: 'x', target_amount: 1200, current_amount: 0, target_date: null }, '2026-12-19')).toBeNull()
+  // Meta com investimento ligado: conta o valor atual (aporte + rendimento), não só o aplicado.
+  const g = { id: 'g', name: 'Reserva', target_amount: 1200, current_amount: 100, target_date: '2027-12-19' }
+  const inv = [{ id: 'i', name: 'CDB', type: null, institution: null, archived: false, goal_id: 'g' }, { id: 'j', name: 'Outro', type: null, institution: null, archived: false }]
+  const ent = [{ id: '1', investment_id: 'i', kind: 'aporte', amount: 500, entry_date: '2026-12-01', created_at: '1' }, { id: '2', investment_id: 'i', kind: 'atualizacao', amount: 520, entry_date: '2026-12-15', created_at: '2' }, { id: '3', investment_id: 'j', kind: 'aporte', amount: 999, entry_date: '2026-12-01', created_at: '3' }] as InvEntry[]
+  expect(goalSaved(g, inv, ent)).toBe(620)
+  expect(goalMonthly(g, '2026-12-19', 620)).toBe(48.33)
+  const mv = [{ id: 'a', investment_id: 'i', kind: 'aporte', amount: 1000, entry_date: '2026-12-01', created_at: '1' }, { id: 'r', investment_id: 'i', kind: 'resgate', amount: 300, entry_date: '2026-12-02', created_at: '2' }] as InvEntry[]
+  expect(breaksInvestment('a', mv)).toBe(true)
+  expect(breaksInvestment('r', mv)).toBe(false)
 })
 
 describe('período', () => {

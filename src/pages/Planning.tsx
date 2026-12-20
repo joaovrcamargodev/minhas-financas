@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { useStore } from '../store'
-import { Empty, Field, Money, MoneyInput, Progress, RowActions, Sheet } from '../ui'
-import { addMonths, brl, dayMonth, debtStats, goalMonthly, isoBR, monthLabel, monthOf, parseMoney, plain, shiftMonth, splitInstallments, todayISO, type Debt, type Goal, type Tx } from '../rules'
+import { BankLogo, Empty, Field, Money, MoneyInput, Progress, RowActions, Sheet } from '../ui'
+import { AccountSelect, cashAccounts, MoveMoney } from '../MoveMoney'
+import { addMonths, brl, dayMonth, debtStats, goalMonthly, goalSaved, investmentStats, isoBR, monthLabel, monthOf, parseMoney, plain, shiftMonth, splitInstallments, todayISO, type Debt, type Goal, type Tx } from '../rules'
 
 // ---------- Compras parceladas ----------
 export function Installments() {
@@ -49,6 +50,7 @@ export function Installments() {
 export function Debts() {
   const { data, write, openTx, notify } = useStore()
   const [form, setForm] = useState<Partial<Debt> | null>(null)
+  const [pay, setPay] = useState<Debt | null>(null)
   const total = data.debts.reduce((s, d) => s + debtStats(d, data.txs).remaining, 0)
 
   return (
@@ -63,13 +65,62 @@ export function Debts() {
               <div className="card-top" onClick={() => setForm(d)}><b>{d.name}</b><span className="top-end"><Money value={s.remaining} /><RowActions onEdit={() => setForm(d)} onDelete={() => confirm('Apagar a dívida? Os lançamentos ligados a ela continuam nos Lançamentos.') && write('debts', (t) => t.delete().eq('id', d.id), ['txs'])} /></span></div>
               <small>{d.creditor ? `${d.creditor} · ` : ''}{brl(s.paid)} pagos de {brl(d.total_amount)}{s.next ? ` · próxima ${dayMonth(s.next.due_date)} (${brl(s.next.amount)})` : ''}</small>
               <Progress value={s.pct} />
-              <div className="actions"><button className="btn ghost" onClick={() => (s.next ? openTx(s.next) : openTx({ kind: 'despesa', description: d.name, debt_id: d.id, source: d.creditor }))}>{s.next ? 'Ver próxima parcela' : 'Registrar pagamento'}</button></div>
+              <div className="actions">
+                {s.remaining > 0 && <button className="btn primary sm" onClick={() => setPay(d)}>Pagar</button>}
+                {s.next && <button className="btn ghost sm" onClick={() => openTx(s.next!)}>Ver próxima parcela</button>}
+              </div>
             </section>
           )
         })}
       </div>
+      {pay && <PayDebt debt={pay} onClose={() => setPay(null)} />}
       {form && <DebtForm debt={form} onClose={() => setForm(null)} write={write} notify={notify} />}
     </div>
+  )
+}
+
+/**
+ * Pagar dívida: o dinheiro sai de uma conta. Paga a próxima parcela em aberto; pagando menos, o resto segue em aberto
+ * na mesma parcela. Sem parcelas geradas, registra o pagamento direto na dívida.
+ */
+function PayDebt({ debt, onClose }: { debt: Debt; onClose: () => void }) {
+  const { data, write, notify } = useStore()
+  const today = todayISO()
+  const s = debtStats(debt, data.txs)
+  const accounts = cashAccounts(data.accounts, data.txs)
+  const [amount, setAmount] = useState(plain(s.next?.amount ?? 0))
+  const [date, setDate] = useState(today)
+  const [account, setAccount] = useState(accounts[0]?.a.id ?? '')
+  const [busy, setBusy] = useState(false)
+  const v = parseMoney(amount)
+  const bal = accounts.find((x) => x.a.id === account)?.bal ?? 0
+  async function save() {
+    if (v <= 0) return notify('Informe quanto você pagou.')
+    if (v > s.remaining + 0.005) return notify(`Falta pagar ${brl(s.remaining)} desta dívida.`)
+    setBusy(true)
+    const n = s.next
+    const paid = { paid_date: date, account_id: account || null }
+    const ok = !n
+      ? await write('txs', (t) => t.insert({ kind: 'despesa', description: debt.name, amount: v, due_date: date, source: debt.creditor, debt_id: debt.id, ...paid }))
+      : v >= n.amount
+        ? await write('txs', (t) => t.update({ ...paid, amount: v }).eq('id', n.id))
+        : (await write('txs', (t) => t.update({ amount: Math.round((n.amount - v) * 100) / 100 }).eq('id', n.id))) &&
+          (await write('txs', (t) => t.insert({ kind: 'despesa', description: `${n.description} (parte)`, amount: v, due_date: date, source: n.source, category_id: n.category_id, debt_id: debt.id, ...paid })))
+    setBusy(false)
+    if (ok) { notify(n && v < n.amount ? `Pago ${brl(v)}. ${brl(n.amount - v)} da parcela seguem em aberto.` : 'Pagamento registrado.'); onClose() }
+  }
+  return (
+    <Sheet title={`Pagar · ${debt.name}`} onClose={onClose}>
+      <p className="note">{s.next ? `Próxima parcela: ${brl(s.next.amount)}, vence ${isoBR(s.next.due_date)}` : 'Sem parcelas geradas.'} · falta {brl(s.remaining)}</p>
+      <div className="row">
+        <Field label="Quanto você pagou"><MoneyInput value={amount} onChange={setAmount} label="Quanto você pagou" /></Field>
+        <Field label="Dia do pagamento"><input type="date" max={today} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></Field>
+      </div>
+      <AccountSelect label="Sai de qual conta" value={account} onChange={setAccount} accounts={accounts} none="Nenhuma conta do app" />
+      {account && v > bal && <p className="note warn">A conta fica negativa: o saldo dela é {brl(bal)}.</p>}
+      {s.next && v > 0 && v < s.next.amount && <p className="note">Pagamento parcial: {brl(s.next.amount - v)} seguem em aberto na parcela de {isoBR(s.next.due_date)}.</p>}
+      <div className="actions"><button className="btn primary grow" disabled={busy} onClick={save}>{busy ? 'Salvando...' : 'Confirmar pagamento'}</button></div>
+    </Sheet>
   )
 }
 
@@ -121,27 +172,90 @@ function DebtForm({ debt, onClose, write, notify }: { debt: Partial<Debt>; onClo
 export function Goals() {
   const { data, write, notify } = useStore()
   const [form, setForm] = useState<Partial<Goal> | null>(null)
+  const [view, setView] = useState('')
+  const [move, setMove] = useState<{ mode: 'aporte' | 'resgate'; goal: Goal } | null>(null)
   const today = todayISO()
+  const removeGoal = (g: Goal) => confirm('Apagar esta meta? Os investimentos dela continuam em Investimentos, sem meta.') && write('goals', (t) => t.delete().eq('id', g.id), ['investments'])
+  const shown = data.goals.find((g) => g.id === view)
   return (
     <div className="page">
       <header className="page-head"><h1>Metas</h1><button className="btn primary" onClick={() => setForm({})}><Plus size={18} />Nova meta</button></header>
-      {!data.goals.length && <Empty title="Nenhuma meta ainda" hint="Defina um objetivo, um valor e uma data. O app mostra quanto guardar por mês." />}
+      {!data.goals.length && <Empty title="Nenhuma meta ainda" hint="Defina um objetivo, um valor e uma data. Depois toque em Guardar: o dinheiro sai de uma conta e vai para um investimento da meta." />}
       <div className="grid">
         {data.goals.map((g) => {
-          const monthly = goalMonthly(g, today)
-          const done = g.current_amount >= g.target_amount
+          const saved = goalSaved(g, data.investments, data.entries)
+          const monthly = goalMonthly(g, today, saved)
           return (
-            <section key={g.id} className="card" onClick={() => setForm(g)}>
-              <div className="card-top"><b>{g.name}</b><span className="top-end"><span className="num">{Math.floor((g.current_amount / g.target_amount) * 100)}%</span><RowActions onEdit={() => setForm(g)} onDelete={() => confirm('Apagar esta meta?') && write('goals', (t) => t.delete().eq('id', g.id))} /></span></div>
-              <small>{brl(g.current_amount)} de {brl(g.target_amount)}{g.target_date ? ` · até ${isoBR(g.target_date)}` : ''}</small>
-              <Progress value={g.current_amount / g.target_amount} />
-              <small>{done ? 'Meta batida.' : monthly ? `Guardando ${brl(monthly)} por mês você chega lá.` : `Faltam ${brl(g.target_amount - g.current_amount)}.`}</small>
+            <section key={g.id} className="card" onClick={() => setView(g.id)}>
+              <div className="card-top"><b>{g.name}</b><span className="top-end"><span className="num">{Math.floor((saved / g.target_amount) * 100)}%</span><RowActions onEdit={() => setForm(g)} onDelete={() => removeGoal(g)} /></span></div>
+              <small>{brl(saved)} de {brl(g.target_amount)}{g.target_date ? ` · até ${isoBR(g.target_date)}` : ''}</small>
+              <Progress value={saved / g.target_amount} />
+              <small>{saved >= g.target_amount ? 'Meta batida.' : monthly ? `Guardando ${brl(monthly)} por mês você chega lá.` : `Faltam ${brl(g.target_amount - saved)}.`}</small>
+              <div className="actions">
+                <button className="btn primary sm" onClick={(e) => { e.stopPropagation(); setMove({ mode: 'aporte', goal: g }) }}><Plus size={16} />Guardar</button>
+                {saved > g.current_amount && <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); setMove({ mode: 'resgate', goal: g }) }}>Retirar</button>}
+              </div>
             </section>
           )
         })}
       </div>
+      {shown && !move && !form && <GoalView goal={shown} onClose={() => setView('')} onMove={(mode) => setMove({ mode, goal: shown })} onEdit={() => setForm(shown)} />}
+      {move && <MoveMoney mode={move.mode} goal={move.goal} onClose={() => setMove(null)} />}
       {form && <GoalForm goal={form} onClose={() => setForm(null)} write={write} notify={notify} />}
     </div>
+  )
+}
+
+/** O que abre ao tocar na meta: progresso, onde o dinheiro está e o histórico de guardar/retirar. */
+function GoalView({ goal, onClose, onMove, onEdit }: { goal: Goal; onClose: () => void; onMove: (m: 'aporte' | 'resgate') => void; onEdit: () => void }) {
+  const { data } = useStore()
+  const today = todayISO()
+  const saved = goalSaved(goal, data.investments, data.entries)
+  const monthly = goalMonthly(goal, today, saved)
+  const invs = data.investments.filter((i) => i.goal_id === goal.id).map((i) => ({ i, s: investmentStats(data.entries.filter((e) => e.investment_id === i.id)) }))
+  const ids = new Set(invs.map((x) => x.i.id))
+  const history = data.entries.filter((e) => ids.has(e.investment_id) && e.kind !== 'atualizacao').sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.created_at.localeCompare(a.created_at))
+  const accOf = (entry: string) => { const t = data.txs.find((x) => x.entry_id === entry); return data.accounts.find((a) => a.id === (t?.account_id ?? t?.to_account_id))?.name }
+  return (
+    <Sheet title={goal.name} onClose={onClose}>
+      <div className="summary">
+        <div><span className="label">Guardado</span><Money value={saved} /></div>
+        <div><span className="label">Meta</span><Money value={goal.target_amount} /></div>
+        <div><span className="label">Falta</span><Money value={Math.max(0, goal.target_amount - saved)} /></div>
+      </div>
+      <Progress value={saved / goal.target_amount} />
+      <p className="note">{saved >= goal.target_amount ? 'Meta batida.' : monthly ? `Até ${isoBR(goal.target_date!)}: guarde ${brl(monthly)} por mês.` : goal.target_date ? '' : 'Sem data alvo. Defina uma em Editar para ver quanto guardar por mês.'}</p>
+      <div className="actions">
+        <button className="btn primary grow" onClick={() => onMove('aporte')}><Plus size={18} />Guardar</button>
+        <button className="btn ghost grow" disabled={saved <= goal.current_amount} onClick={() => onMove('resgate')}>Retirar</button>
+      </div>
+      <h3>Onde está o dinheiro</h3>
+      {!invs.length && !goal.current_amount && <p className="note">Nada guardado ainda. Ao guardar, você escolhe de qual conta sai e em que investimento fica.</p>}
+      <ul className="list compact">
+        {invs.map(({ i, s }) => (
+          <li key={i.id}>
+            <BankLogo bank={i.bank} name={i.institution ?? i.name} size={32} />
+            <div><b>{i.name}</b><small>{[i.yield_type === 'variavel' ? 'Renda variável' : i.yield_type === 'fixo' ? 'Renda fixa' : null, i.rate, i.maturity_date ? `vence ${isoBR(i.maturity_date)}` : null].filter(Boolean).join(' · ') || 'Investimento'}{s.profit ? ` · rendeu ${brl(s.profit)}` : ''}</small></div>
+            <Money value={s.value} />
+          </li>
+        ))}
+        {goal.current_amount > 0 && <li><div><b>Guardado fora do app</b><small>Informado na meta</small></div><Money value={goal.current_amount} /></li>}
+      </ul>
+      {history.length > 0 && (
+        <>
+          <h3>Histórico</h3>
+          <ul className="list compact">
+            {history.map((e) => (
+              <li key={e.id}>
+                <div><b>{e.kind === 'aporte' ? 'Guardou' : 'Retirou'}</b><small>{isoBR(e.entry_date)} · {data.investments.find((i) => i.id === e.investment_id)?.name}{accOf(e.id) ? ` · ${e.kind === 'aporte' ? 'de' : 'para'} ${accOf(e.id)}` : ''}</small></div>
+                <Money value={e.kind === 'resgate' ? -e.amount : e.amount} signed />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="actions"><button className="btn ghost grow" onClick={onEdit}><Pencil size={16} />Editar meta</button></div>
+    </Sheet>
   )
 }
 
@@ -149,30 +263,22 @@ function GoalForm({ goal, onClose, write, notify }: { goal: Partial<Goal>; onClo
   const [name, setName] = useState(goal.name ?? '')
   const [target, setTarget] = useState(goal.target_amount ? plain(goal.target_amount) : '')
   const [current, setCurrent] = useState(goal.current_amount ? plain(goal.current_amount) : '')
-  const [add, setAdd] = useState('')
   const [date, setDate] = useState(goal.target_date ?? '')
   async function save() {
     const target_amount = parseMoney(target)
     if (!name.trim() || target_amount <= 0) return notify('Informe o nome e o valor da meta.')
-    const row = { name: name.trim(), target_amount, current_amount: parseMoney(current) + parseMoney(add), target_date: date || null }
+    const row = { name: name.trim(), target_amount, current_amount: parseMoney(current), target_date: date || null }
     if (await write('goals', (t) => (goal.id ? t.update(row).eq('id', goal.id) : t.insert(row)))) onClose()
   }
-  async function remove() { if (confirm('Apagar esta meta?') && (await write('goals', (t) => t.delete().eq('id', goal.id!)))) onClose() }
   return (
-    <Sheet title={goal.id ? 'Meta' : 'Nova meta'} onClose={onClose}>
+    <Sheet title={goal.id ? 'Editar meta' : 'Nova meta'} onClose={onClose}>
       <Field label="Objetivo"><input value={name} maxLength={80} placeholder="Ex.: Reserva de emergência" onChange={(e) => setName(e.target.value)} /></Field>
       <div className="row">
-        <Field label="Valor da meta"><MoneyInput value={target} onChange={setTarget} /></Field>
+        <Field label="Valor da meta"><MoneyInput value={target} onChange={setTarget} label="Valor da meta" /></Field>
         <Field label="Data alvo (opcional)"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       </div>
-      <div className="row">
-        <Field label="Já guardado"><MoneyInput value={current} onChange={setCurrent} label="Já guardado" /></Field>
-        {goal.id && <Field label="Guardar mais agora"><MoneyInput value={add} onChange={setAdd} label="Guardar mais agora" /></Field>}
-      </div>
-      <div className="actions">
-        {goal.id && <button className="btn ghost danger" onClick={remove}>Apagar</button>}
-        <button className="btn primary grow" onClick={save}>Salvar</button>
-      </div>
+      <Field label="Já guardado fora do app (opcional)" hint="Dinheiro que já existe e não está nas contas nem nos investimentos do app. O resto, use o botão Guardar: assim ele sai de uma conta."><MoneyInput value={current} onChange={setCurrent} label="Já guardado fora do app" /></Field>
+      <div className="actions"><button className="btn primary grow" onClick={save}>Salvar</button></div>
     </Sheet>
   )
 }

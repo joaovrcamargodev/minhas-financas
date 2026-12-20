@@ -55,7 +55,7 @@ export function Transactions() {
 {onCard(t) ? <span className="card-mark" title="Compra no cartão: a baixa é feita pela fatura"><CreditCard size={16} /></span> : <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>}
                 <div onClick={() => openTx(t)}>
                   <b><i className="dot" style={{ background: catColor(cat(t)?.color) }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
-                  <small>{t.kind === 'transferencia' ? `Transferência · ${acc(t)?.name ?? 'fora'} → ${data.accounts.find((x) => x.id === t.to_account_id)?.name ?? 'fora'}` : [cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
+                  <small>{t.entry_id ? t.description : t.kind === 'transferencia' ? `Transferência · ${acc(t)?.name ?? 'fora'} → ${data.accounts.find((x) => x.id === t.to_account_id)?.name ?? 'fora'}` : [cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
                 </div>
                 {t.kind === 'transferencia' ? <span className="num">{brl(t.amount)}</span> : <Money value={t.kind === 'receita' ? t.amount : -t.amount} signed />}
               </li>

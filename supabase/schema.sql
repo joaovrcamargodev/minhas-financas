@@ -117,3 +117,16 @@ alter table public.fin_transactions add column to_account_id uuid references pub
 create index fin_transactions_to_account on public.fin_transactions(to_account_id);
 -- Saldo que sobrou de fatura paga em parte: fica em aberto no cartão, mas não conta de novo como despesa.
 alter table public.fin_transactions add column carryover boolean not null default false;
+
+-- Metas e investimentos ligados ao dinheiro: o investimento pode pertencer a uma meta, e cada aporte/resgate
+-- gera uma transferência na conta de origem/destino (entry_id), apagada junto com o lançamento do investimento.
+alter table public.fin_investments
+  add column bank text check (bank ~ '^[a-z0-9-]{1,20}$'),
+  add column goal_id uuid references public.fin_goals(id) on delete set null,
+  add column yield_type text check (yield_type in ('fixo','variavel')),
+  add column rate text check (length(rate) <= 40),
+  add column maturity_date date;
+alter table public.fin_transactions
+  add column entry_id uuid references public.fin_investment_entries(id) on delete cascade;
+create index fin_investments_goal on public.fin_investments(goal_id);
+create index fin_transactions_entry on public.fin_transactions(entry_id);
