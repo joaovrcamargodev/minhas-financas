@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, CreditCard, Search, Upload } from 'lucide-react'
 import { useStore } from '../store'
 import { catColor, Empty, Money, PeriodNav, Seg } from '../ui'
-import { brl, fromISO, monthOf, monthPeriod, rangeTotals, todayISO, type Period, type Tx } from '../rules'
+import { brl, fromISO, monthOf, monthPeriod, rangeTotals, shareNote, todayISO, type Period, type Tx } from '../rules'
 
 type Filter = 'todas' | 'receita' | 'despesa' | 'aberto'
 
@@ -23,7 +23,7 @@ export function Transactions() {
     .filter((t) => filter === 'todas' || (filter === 'aberto' ? !t.paid_date : t.kind === filter))
     .filter((t) => !q || [t.description, t.source, cat(t)?.name, acc(t)?.name].some((s) => s?.toLowerCase().includes(q)))
     .sort((a, b) => b.due_date.localeCompare(a.due_date) || a.description.localeCompare(b.description))
-  const totals = rangeTotals(data.txs, period.from, period.to)
+  const totals = rangeTotals(data.txs, period.from, period.to, data.categories)
   const days = [...new Set(rows.map((t) => t.due_date))]
 
   const toggle = (t: Tx) => {
@@ -55,7 +55,7 @@ export function Transactions() {
 {onCard(t) ? <span className="card-mark" title="Compra no cartão: a baixa é feita pela fatura"><CreditCard size={16} /></span> : <button className={`check-btn${t.paid_date ? ' done' : ''}`} aria-label={t.paid_date ? 'Desfazer baixa' : t.kind === 'receita' ? 'Marcar como recebida' : 'Marcar como paga'} onClick={() => toggle(t)}><Check size={16} /></button>}
                 <div onClick={() => openTx(t)}>
                   <b><i className="dot" style={{ background: catColor(cat(t)?.color) }} />{t.description}{t.installment_total > 1 && <em className="tag">{t.installment_no}/{t.installment_total}</em>}</b>
-                  <small>{t.entry_id ? t.description : t.kind === 'transferencia' ? `Transferência · ${acc(t)?.name ?? 'fora'} → ${data.accounts.find((x) => x.id === t.to_account_id)?.name ?? 'fora'}` : [cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
+                  <small>{t.entry_id ? t.description : t.kind === 'transferencia' ? `Transferência · ${acc(t)?.name ?? 'fora'} → ${data.accounts.find((x) => x.id === t.to_account_id)?.name ?? 'fora'}` : [shareNote(t, data.categories), cat(t)?.name, acc(t)?.name, t.source, t.nature === 'recorrente' ? 'Recorrente' : null].filter(Boolean).join(' · ') || 'Sem categoria'}</small>
                 </div>
                 {t.kind === 'transferencia' ? <span className="num">{brl(t.amount)}</span> : <Money value={t.kind === 'receita' ? t.amount : -t.amount} signed />}
               </li>

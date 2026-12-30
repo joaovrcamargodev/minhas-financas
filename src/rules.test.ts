@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, breaksInvestment, debtStats, goalMonthly, goalSaved, openEntries, periodLabel, preset, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
+import { addMonths, balanceNow, investmentStats, monthTotals, parseMoney, planSeries, project, splitInstallments, accountBalance, breaksInvestment, debtStats, goalMonthly, goalSaved, openEntries, periodLabel, preset, shareNote, shiftPeriod, type Account, type InvEntry, type Tx } from './rules'
 
 const tx = (p: Partial<Tx>): Tx => ({ id: 'x', kind: 'despesa', description: 'd', amount: 10, due_date: '2026-12-10', paid_date: null, nature: 'variavel', modality: 'unica', series_id: null, installment_no: 1, installment_total: 1, source: null, notes: null, category_id: null, account_id: null, debt_id: null, to_account_id: null, ...p })
 const acc = (p: Partial<Account>): Account => ({ id: 'a', name: 'Conta', bank: null, card_mode: null, type: 'corrente', initial_balance: 0, closing_day: null, due_day: null, archived: false, ...p })
@@ -49,7 +49,7 @@ describe('saldos e previsão', () => {
     expect(accountBalance(accounts[1], txs)).toBe(-150)
   })
   it('totais do mês separam realizado e em aberto', () => {
-    expect(monthTotals(txs, '2026-12')).toEqual({ month: '2026-12', recDone: 500, recOpen: 0, desDone: 200, desOpen: 150 })
+    expect(monthTotals(txs, '2026-12', [])).toEqual({ month: '2026-12', recDone: 500, recOpen: 0, desDone: 200, desOpen: 150 })
   })
   it('previsão aplica o que está em aberto, atrasados no primeiro mês', () => {
     const p = project(accounts, txs, '2026-12', 2)
@@ -75,14 +75,14 @@ it('transferência muda o saldo das contas, não as receitas e despesas; pagar f
   expect(accountBalance(accounts[0], txs)).toBe(450)
   expect(accountBalance(accounts[1], txs)).toBe(300)
   expect(balanceNow(accounts, txs)).toBe(750)
-  expect(monthTotals(txs, '2026-12')).toMatchObject({ recDone: 0, desDone: 200 })
+  expect(monthTotals(txs, '2026-12', [])).toMatchObject({ recDone: 0, desDone: 200 })
 })
 
 it('em aberto: compras do cartão viram uma linha por fatura; resto de fatura não conta como despesa', () => {
   const accounts = [acc({ id: 'a' }), acc({ id: 'c', name: 'Cartão X', type: 'cartao' })]
   const txs = [tx({ id: '1', amount: 10, due_date: '2026-12-20', account_id: 'c' }), tx({ id: '2', amount: 5.5, due_date: '2026-12-20', account_id: 'c' }), tx({ id: '3', amount: 7, due_date: '2026-12-21', account_id: 'a' }), tx({ id: '4', amount: 30, due_date: '2027-01-20', account_id: 'c', carryover: true })]
   expect(openEntries(accounts, txs).map((e) => [e.label, e.date, e.amount, e.count])).toEqual([['Fatura X', '2026-12-20', -15.5, 2], ['d', '2026-12-21', -7, 1], ['Fatura X', '2027-01-20', -30, 1]])
-  expect(monthTotals(txs, '2027-01').desOpen).toBe(0)
+  expect(monthTotals(txs, '2027-01', []).desOpen).toBe(0)
 })
 
 describe('investimentos', () => {
@@ -142,4 +142,13 @@ describe('período', () => {
     expect(periodLabel(preset('7d', today), today)).toBe('13 dez – 19 dez')
     expect(periodLabel({ from: '2026-12-20', to: '2027-01-05' }, today)).toBe('20 dez 2026 – 5 jan 2027')
   })
+})
+
+it('despesa dividida: totais contam só a minha parte, o cartão continua com o valor cheio', () => {
+  const cats = [{ id: 'f', kind: 'despesa' as const, name: 'FisiOS', color: '#000000', my_share: 29 }, { id: 'r', kind: 'receita' as const, name: 'Repasse', color: '#000000', my_share: 0 }]
+  const txs = [tx({ amount: 100, category_id: 'f', account_id: 'c' }), tx({ amount: 50, account_id: 'c' }), tx({ kind: 'receita', amount: 71, category_id: 'r', paid_date: '2026-12-10' })]
+  expect(monthTotals(txs, '2026-12', cats)).toMatchObject({ desOpen: 79, recDone: 0 })
+  expect(accountBalance(acc({ id: 'c', type: 'cartao' }), txs)).toBe(-150)
+  expect(shareNote(txs[0], cats)).toContain('(29%)')
+  expect(shareNote(txs[1], cats)).toBeNull()
 })

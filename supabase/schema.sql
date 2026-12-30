@@ -135,3 +135,6 @@ create index fin_transactions_entry on public.fin_transactions(entry_id);
 create function public.fin_ping() returns int language sql stable security invoker set search_path = '' as 'select 1';
 revoke all on function public.fin_ping() from public;
 grant execute on function public.fin_ping() to anon;
+
+-- Despesa dividida: quanto (%) da categoria é meu. Relatórios contam só essa parte; fatura e saldo usam o valor cheio.
+alter table public.fin_categories add column my_share numeric(5,2) not null default 100 check (my_share between 0 and 100);

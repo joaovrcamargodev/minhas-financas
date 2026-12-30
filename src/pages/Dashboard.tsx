@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RefreshCw } from 'l
 import { useStore } from '../store'
 import { PayBill } from './Settings'
 import { BankLogo, catColor, Donut, Empty, Money, PeriodNav, Seg } from '../ui'
-import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, openEntries, project, type Account, type OpenEntry, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
+import { balanceNow, brl, dayMonth, investmentStats, monthLabel, monthOf, monthPeriod, monthTotals, myAmount, openEntries, project, type Account, type OpenEntry, rangeTotals, shiftMonth, todayISO, type Period, type Tx } from '../rules'
 
 type ChartRange = '6m' | '12m' | 'ano' | 'prox'
 const CHART_RANGES: [ChartRange, string][] = [['6m', '6 meses'], ['12m', '12 meses'], ['ano', 'Ano'], ['prox', 'Próximos']]
@@ -24,11 +24,11 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
   const [chartRange, setChartRange] = useState<ChartRange>('12m')
 
   // Responde ao período: totais e categorias.
-  const t = rangeTotals(data.txs, period.from, period.to)
+  const t = rangeTotals(data.txs, period.from, period.to, data.categories)
   const rec = t.recDone + t.recOpen
   const des = t.desDone + t.desOpen
   const byCategory = new Map<string, number>()
-  data.txs.filter((x) => x.kind === 'despesa' && !x.carryover && x.due_date >= period.from && x.due_date <= period.to).forEach((x) => byCategory.set(x.category_id ?? '', (byCategory.get(x.category_id ?? '') ?? 0) + x.amount))
+  data.txs.filter((x) => x.kind === 'despesa' && !x.carryover && x.due_date >= period.from && x.due_date <= period.to).forEach((x) => byCategory.set(x.category_id ?? '', (byCategory.get(x.category_id ?? '') ?? 0) + myAmount(x, data.categories)))
   const parts = [...byCategory].map(([id, value]) => { const c = data.categories.find((k) => k.id === id); return { label: c?.name ?? 'Sem categoria', value, color: catColor(c?.color) } }).sort((a, b) => b.value - a.value)
 
   // Não responde: hoje e daqui pra frente.
@@ -46,7 +46,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
   const invested = data.investments.filter((i) => !i.archived).reduce((s, i) => s + investmentStats(data.entries.filter((e) => e.investment_id === i.id)).value, 0)
 
   // Gráfico: filtro próprio.
-  const months = chartMonths(chartRange, current).map((m) => monthTotals(data.txs, m))
+  const months = chartMonths(chartRange, current).map((m) => monthTotals(data.txs, m, data.categories))
   const max = Math.max(1, ...months.flatMap((m) => [m.recDone + m.recOpen, m.desDone + m.desOpen]))
   const hasFuture = months.some((m) => m.month > current)
 

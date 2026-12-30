@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChevronDown, Plus, Upload } from 'lucide-react'
 import { useStore } from '../store'
 import { BankLogo, BANKS, catColor, Empty, Field, Money, MoneyInput, RowActions, Seg, Sheet } from '../ui'
-import { accountBalance, addMonths, brl, isoBR, parseMoney, plain, todayISO, type Account, type Category, type Kind, type Tx } from '../rules'
+import { accountBalance, addMonths, brl, isoBR, parseMoney, plain, shareNote, todayISO, type Account, type Category, type Kind, type Tx } from '../rules'
 
 const TYPE_LABEL: Record<Account['type'], string> = { corrente: 'Conta corrente', poupanca: 'Poupança', carteira: 'Dinheiro', cartao: 'Cartão de crédito', outro: 'Outro' }
 const CARD_LABEL = { debito: 'Cartão de débito', credito: 'Cartão de crédito', multi: 'Cartão múltiplo (débito e crédito)' }
@@ -87,7 +87,7 @@ export function Accounts({ initialTab = 'contas' }: { initialTab?: 'contas' | 'c
                         </div>
                         {openBill === key && (
                           <ul className="list compact bill-items">
-                            {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{t.notes ?? ''}</small></div><span className="num">{brl(t.amount)}</span></li>)}
+                            {items.map((t) => <li key={t.id} onClick={() => openTx(t)}><div><b>{t.description}</b><small>{[shareNote(t, data.categories), t.notes].filter(Boolean).join(' · ')}</small></div><span className="num">{brl(t.amount)}</span></li>)}
                           </ul>
                         )}
                       </div>
@@ -216,7 +216,7 @@ export function Categories() {
       <Seg value={kind} onChange={setKind} options={[['despesa', 'Despesas'], ['receita', 'Receitas']]} />
       <ul className="list card">
         {data.categories.filter((c) => c.kind === kind).map((c) => (
-          <li key={c.id} onClick={() => setForm(c)}><div><b><i className="dot" style={{ background: catColor(c.color) }} />{c.name}</b></div><small>{data.txs.filter((t) => t.category_id === c.id).length} lançamentos</small>
+          <li key={c.id} onClick={() => setForm(c)}><div><b><i className="dot" style={{ background: catColor(c.color) }} />{c.name}{(c.my_share ?? 100) < 100 && <em className="tag">{c.my_share ? `${c.my_share}% meu` : 'não conta'}</em>}</b></div><small>{data.txs.filter((t) => t.category_id === c.id).length} lançamentos</small>
             <RowActions onEdit={() => setForm(c)} onDelete={() => confirm('Apagar a categoria? Os lançamentos dela ficam sem categoria.') && write('categories', (t) => t.delete().eq('id', c.id), ['txs'])} /></li>
         ))}
       </ul>
@@ -228,15 +228,19 @@ export function Categories() {
 function CategoryForm({ category, onClose, write, notify }: { category: Partial<Category>; onClose: () => void } & Pick<ReturnType<typeof useStore>, 'write' | 'notify'>) {
   const [name, setName] = useState(category.name ?? '')
   const [color, setColor] = useState(category.color ?? COLORS[0])
+  const [share, setShare] = useState(String(category.my_share ?? 100))
   async function save() {
     if (!name.trim()) return notify('Dê um nome à categoria.')
-    const row = { name: name.trim(), color, kind: category.kind }
+    const my_share = Number(share.replace(',', '.'))
+    if (!share.trim() || !(my_share >= 0 && my_share <= 100)) return notify('Sua parte vai de 0 a 100%.')
+    const row = { name: name.trim(), color, kind: category.kind, my_share }
     if (await write('categories', (t) => (category.id ? t.update(row).eq('id', category.id) : t.insert(row)))) onClose()
   }
   async function remove() { if (confirm('Apagar a categoria? Os lançamentos dela ficam sem categoria.') && (await write('categories', (t) => t.delete().eq('id', category.id!), ['txs']))) onClose() }
   return (
     <Sheet title={category.id ? 'Editar categoria' : `Nova categoria de ${category.kind}`} onClose={onClose}>
       <Field label="Nome"><input value={name} maxLength={60} autoFocus onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Minha parte (%)" hint="Deixe 100 se for só seu. Numa conta dividida, os totais contam só a sua parte; a fatura e o saldo usam o valor cheio."><input inputMode="decimal" value={share} maxLength={6} onChange={(e) => setShare(e.target.value)} /></Field>
       <div className="field"><span className="field-label">Cor</span><div className="swatches">{COLORS.map((c) => <button key={c} type="button" aria-label={`Cor ${c}`} className={c === color ? 'on' : ''} style={{ background: catColor(c) }} onClick={() => setColor(c)} />)}</div></div>
       <div className="actions">
         {category.id && <button className="btn ghost danger" onClick={remove}>Apagar</button>}

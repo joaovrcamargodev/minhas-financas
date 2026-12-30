@@ -2,7 +2,7 @@
 
 export type Kind = 'receita' | 'despesa'
 export interface Account { id: string; name: string; bank: string | null; card_mode: 'debito' | 'credito' | 'multi' | null; type: 'corrente' | 'poupanca' | 'carteira' | 'cartao' | 'outro'; initial_balance: number; closing_day: number | null; due_day: number | null; archived: boolean }
-export interface Category { id: string; kind: Kind; name: string; color: string }
+export interface Category { id: string; kind: Kind; name: string; color: string; my_share?: number }
 export interface Debt { id: string; name: string; creditor: string | null; total_amount: number; start_date: string; notes: string | null }
 export interface Tx {
   id: string; kind: Kind | 'transferencia'; description: string; amount: number; due_date: string; paid_date: string | null
@@ -116,13 +116,25 @@ export function balanceNow(accounts: Account[], txs: Tx[]): number {
 }
 
 export interface Totals { recDone: number; recOpen: number; desDone: number; desOpen: number }
-export function rangeTotals(txs: Tx[], from: string, to: string): Totals {
+/** Parte minha (%) nas categorias divididas com outras pessoas; sem categoria ou sem divisão, 100. */
+export const shareOf = (t: Tx, cats: Category[]) => cats.find((c) => c.id === t.category_id)?.my_share ?? 100
+/** Quanto do lançamento é meu de verdade. O valor cheio continua valendo para fatura e saldo de conta. */
+export const myAmount = (t: Tx, cats: Category[]) => round2((t.amount * shareOf(t, cats)) / 100)
+
+/** Aviso curto da divisão, ou null quando o lançamento é todo meu. */
+export function shareNote(t: Tx, cats: Category[]): string | null {
+  const s = shareOf(t, cats)
+  if (t.kind === 'transferencia' || s === 100) return null
+  return s === 0 ? 'não conta nos seus totais' : `sua parte ${brl(myAmount(t, cats))} (${s}%)`
+}
+
+export function rangeTotals(txs: Tx[], from: string, to: string, cats: Category[]): Totals {
   const m = txs.filter((t) => t.due_date >= from && t.due_date <= to && !t.carryover)
-  const pick = (k: Kind, done: boolean) => sum(m.filter((t) => t.kind === k && !!t.paid_date === done).map((t) => t.amount))
+  const pick = (k: Kind, done: boolean) => sum(m.filter((t) => t.kind === k && !!t.paid_date === done).map((t) => myAmount(t, cats)))
   return { recDone: pick('receita', true), recOpen: pick('receita', false), desDone: pick('despesa', true), desOpen: pick('despesa', false) }
 }
 export type MonthTotals = Totals & { month: string }
-export const monthTotals = (txs: Tx[], month: string): MonthTotals => ({ month, ...rangeTotals(txs, `${month}-01`, monthEnd(month)) })
+export const monthTotals = (txs: Tx[], month: string, cats: Category[]): MonthTotals => ({ month, ...rangeTotals(txs, `${month}-01`, monthEnd(month), cats) })
 
 // ---------- Período (filtro do topo) ----------
 export interface Period { from: string; to: string }
