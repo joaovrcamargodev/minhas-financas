@@ -1,0 +1,26 @@
+# O plano grátis do Supabase pausa o projeto após cerca de 7 dias sem uso. Esta rotina consulta o banco a cada 2 dias.
+name: Manter o banco ativo
+on:
+  schedule:
+    - cron: '23 9 */2 * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/keepalive.yml']
+permissions:
+  actions: write
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar o banco
+        run: |
+          r=$(curl -fsS --retry 3 --retry-all-errors --retry-delay 20 -X POST "https://rzuipiglebpkjjheveiw.supabase.co/rest/v1/rpc/fin_ping" \
+            -H "apikey: sb_publishable_wfftTZ9NBKSUt4z6PEuIvw_P-RTaMY6" -H "Content-Type: application/json" -d '{}')
+          echo "resposta: $r"; test "$r" = "1"
+      # O GitHub desliga rotinas agendadas após 60 dias sem commit; reativar renova o prazo.
+      - name: Manter esta rotina ligada
+        if: always()
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/keepalive.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

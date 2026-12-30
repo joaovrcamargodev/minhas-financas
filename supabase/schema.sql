@@ -130,3 +130,8 @@ alter table public.fin_transactions
   add column entry_id uuid references public.fin_investment_entries(id) on delete cascade;
 create index fin_investments_goal on public.fin_investments(goal_id);
 create index fin_transactions_entry on public.fin_transactions(entry_id);
+
+-- Consulta mínima, sem dado nenhum, usada pela rotina que evita a pausa do projeto grátis (.github/workflows/keepalive.yml).
+create function public.fin_ping() returns int language sql stable security invoker set search_path = '' as 'select 1';
+revoke all on function public.fin_ping() from public;
+grant execute on function public.fin_ping() to anon;
